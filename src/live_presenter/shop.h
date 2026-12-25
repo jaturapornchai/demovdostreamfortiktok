@@ -39,7 +39,7 @@ struct Shop {
   std::string name, host;
   std::filesystem::path host_picture;
   std::string ai_answer, unknown_answer;
-  int shipping;
+  int shipping, free_shipping_from;  // บาทเต็ม
   std::vector<std::string> policies;
   std::vector<Product> products;
   std::vector<Faq> faq;
@@ -70,6 +70,10 @@ class Censor {
   std::set<std::string> numbers_;
   std::vector<std::string> never_read_;
 };
+
+// ประโยคนี้บอกว่าส่งฟรีโดยไม่มีเงื่อนไข หรือบอกกับยอดที่ยังไม่ถึง
+bool overpromises_shipping(const Shop& shop, std::string_view sentence);
+std::string shipping_terms(const Shop& shop);
 
 // คำตอบที่เตรียมไว้ ใช้เมื่อติดต่อตัวคิดไม่ได้
 std::string prepared_answer(const Shop& shop, std::string_view question);

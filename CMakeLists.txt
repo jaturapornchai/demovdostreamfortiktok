@@ -161,6 +161,7 @@ add_library(cloneface_presenter STATIC
   src/live_presenter/fine_skin.cpp
   src/live_presenter/footage.cpp
   src/live_presenter/gaze.cpp
+  src/live_presenter/helper_process.cpp
   src/live_presenter/host.cpp
   src/live_presenter/live_feed.cpp
   src/live_presenter/live_show.cpp

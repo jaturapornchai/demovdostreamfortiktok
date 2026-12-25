@@ -120,17 +120,19 @@ std::wstring trimmed(std::wstring_view text) {
   return result;
 }
 
-constexpr std::size_t kShortest = 14, kLongest = 110;  // ตัวอักษรต่อประโยค
+constexpr std::size_t kShortest = 14, kLongest = 45;  // ตัวอักษรต่อประโยค ยาวกว่านี้คนดูรอเสียงนาน
 
-// จบประโยคด้วยคำลงท้ายแล้วเว้นวรรค คืนตำแหน่งหลังคำนั้น
+// จบประโยคด้วยคำลงท้ายแล้วเว้นวรรค หรือยาวเกินไปแล้วเจอเว้นวรรคที่ไม่ได้คั่นตัวเลขกับหน่วย คืนตำแหน่งหลังคำนั้น
 std::size_t sentence_end(std::wstring_view text) {
   for (std::size_t i = 0; i < text.size(); ++i) {
     if (text[i] == L'\n') return i + 1;
     const std::wstring_view before = text.substr(0, i);
     const std::size_t length = static_cast<std::size_t>(std::count_if(before.begin(), before.end(), [](wchar_t c) { return !is_mark(c); }));
     if (text[i] != L' ' || length < kShortest) continue;
-    const auto ends = [before](std::wstring_view word) { return before.ends_with(word); };
-    if (ends(L"ค่ะ") || ends(L"คะ") || ends(L"ค่า") || ends(L"จ้า") || ends(L"?") || ends(L"!") || length > kLongest) return i + 1;
+    constexpr std::wstring_view kEndings[] = {L"ค่ะ", L"คะ", L"ค่า", L"จ้า", L"น้า", L"นะ", L"เนอะ", L"?", L"!"};
+    if (std::any_of(std::begin(kEndings), std::end(kEndings), [before](std::wstring_view word) { return before.ends_with(word); })) return i + 1;
+    const auto is_number = [](wchar_t c) { return c >= L'0' && c <= L'9'; };
+    if (length > kLongest && i + 1 < text.size() && !is_number(text[i - 1]) && !is_number(text[i + 1])) return i + 1;
   }
   return 0;
 }

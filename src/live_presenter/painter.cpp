@@ -71,6 +71,13 @@ void Painter::rest(bool resting) {
   changed_.notify_all();
 }
 
+void Painter::yield(bool yielding) {
+  const std::scoped_lock lock(mutex_);
+  if (yielding_ == yielding) return;
+  yielding_ = yielding;
+  changed_.notify_all();
+}
+
 std::optional<Painter::Frame> Painter::take(double when) {
   const std::scoped_lock lock(mutex_);
   std::optional<Frame> latest;
@@ -152,6 +159,10 @@ void Painter::run(std::stop_token stop) {
       if (skin || !source_) state_ = !source_ && acting.calibrating() ? State::kCalibrating : State::kActing;
       const std::chrono::duration<double> rest = source_ && skin ? std::chrono::duration<double>(std::max(0.0, seconds - kAhead - now_seconds())) : kIdle;
       changed_.wait_for(lock, stop, rest, [&] { return request_.any(); });
+      if (source_ && skin) {
+        const std::chrono::duration<double> spare(std::max(0.0, seconds - kReady - took - now_seconds()));
+        changed_.wait_for(lock, stop, spare, [&] { return !yielding_ || request_.any(); });
+      }
       if (skin) changed_.wait(lock, stop, [&] { return !resting_ || request_.any(); });
       if (stop.stop_requested()) return;
       request = std::exchange(request_, {});

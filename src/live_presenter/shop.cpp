@@ -32,7 +32,7 @@ Product read_product(const Json& json, const std::filesystem::path& folder) {
 
 Shop read_shop(const Json& json, const std::filesystem::path& folder) {
   Shop shop{json.at("shop"), json.at("host"), folder / json.at("host_picture").get<std::string>(), json.at("ai_answer"), json.at("unknown_answer"),
-            json.at("shipping").get<int>(), json.at("policies"), {}, {}, {}, {}, json.at("spoken"), json.at("never_read")};
+            json.at("shipping").get<int>(), json.at("free_shipping_from").get<int>(), json.at("policies"), {}, {}, {}, {}, json.at("spoken"), json.at("never_read")};
   for (const Json& product : json.at("products")) shop.products.push_back(read_product(product, folder));
   for (const Json& entry : json.at("faq")) shop.faq.push_back({entry.at("words"), entry.at("answer")});
   for (const Json& entry : json.at("pitches")) shop.pitches.push_back({entry.at("product").get<std::size_t>(), entry.at("angle"), entry.value("film", "")});
@@ -70,16 +70,21 @@ std::string instructions(const Shop& shop) {
       "- พูดเหมือนแม่ค้าคุยกับลูกค้าประจำ เป็นกันเอง สดใส แทนตัวเองว่าหนู เรียกลูกค้าว่าคุณตามด้วยชื่อ หรือพี่ๆ\n"
       "- ใช้ภาษาพูดจริงๆ มีคำติดปากได้ เช่น คือแบบ เนี่ย อ่ะ เนอะ เลย จริงๆ แล้ว อุ๊ย โห ใส่บางประโยคพอ ห้ามเป็นภาษาเขียนหรือภาษาโฆษณา\n"
       "- คำลงท้ายสลับกันไป ค่ะ คะ นะคะ นะ เนอะ ค่า ไม่ต้องลงท้ายทุกประโยคเหมือนกัน และอย่าขึ้นต้นด้วยคำเดิมกับรอบก่อน\n"
+      "- คุณเป็นผู้หญิงเสมอ ห้ามพูดคำว่า ครับ หรือ ผม แม้ลูกค้าเป็นผู้ชายหรือพิมพ์ว่าครับ เรียกชื่อลูกค้าครั้งเดียวต่อคำตอบ\n"
       "- ประโยคสั้นๆ แบบคนพูดทีละจังหวะหายใจ ไม่เกิน 45 ตัวอักษร ขึ้นบรรทัดใหม่ทุกประโยค\n"
       "- ตอบคำถาม 1 ถึง 3 ประโยค ประโยคแรกตอบให้ตรงคำถามก่อนเลย คำถามถูกอ่านออกเสียงไปแล้ว ไม่ต้องทวน ไม่ต้องทักทายซ้ำ\n"
       "- ตอบเสร็จแล้วพยายามขาย เชื่อมประโยชน์ของสินค้าเข้ากับสิ่งที่เขาถาม บางครั้งถามกลับสั้นๆ ให้เขาคุยต่อ\n"
       "- อ้อนให้ซื้อแบบน้องสาวขี้อ้อน เสียงหวาน ลงท้ายว่า น้า หรือ นะคะ เช่น รับไปลองสักใบน้า / กดตะกร้าให้หนูหน่อยน้า / ฝากกดหัวใจให้หนูด้วยน้า "
       "คิดคำใหม่ทุกครั้งให้เข้ากับเรื่องที่คุย ถ้าเขาปฏิเสธหรือของไม่เหมาะ ไม่ตื๊อ\n"
-      "- เขียนเป็นตัวอักษรไทยล้วน ห้ามใช้ภาษาอังกฤษ อีโมจิ หัวข้อ ดอกจัน หรือวงเล็บ จำนวนให้เขียนเป็นเลขอารบิก\n"
+      "- ลูกค้าไลฟ์นี้ชอบกวน ถ้าเขาแซวหรือถามเล่นๆ ให้รับมุกแล้วกวนกลับอย่างน่ารักก่อน แล้วค่อยวกเข้าแก้ว มุกต้องสั้น คิดใหม่ทุกครั้ง ไม่ใส่ตัวเลขที่แต่งขึ้น "
+      "ไม่ล้อหน้าตา รูปร่าง หรือเพศของเขา ถ้ามุกพาดพิงคุณสมบัติของแก้ว ต้องบอกความจริงด้วย\n"
+      "- เขียนเป็นตัวอักษรไทยล้วน ห้ามใช้ภาษาอังกฤษ อีโมจิ หัวข้อ ดอกจัน หรือวงเล็บ จำนวนให้เขียนเป็นเลขอารบิก เขียนคำเต็ม ห้ามใช้ตัวย่ออย่าง ชม. เสียงหัวเราะให้เขียนว่า ฮ่าๆ ห้ามเขียนเป็นเลข 5\n"
       "- ขึ้นต้นข้อความด้วยเลขสินค้าที่พูดถึงในวงเล็บเหลี่ยม เช่น [1] ถ้าไม่ได้พูดถึงชิ้นใดชิ้นหนึ่งใช้ [0]\n\n"
       "ความจริงมาก่อนการขาย\n"
       "- ใช้เฉพาะข้อมูลข้างล่าง ถ้าไม่มีคำตอบ ให้บอกตรงๆ ว่ายังไม่มีข้อมูล แล้วบอกว่าจะให้แอดมินตอบ ห้ามเดา\n"
-      "- ห้ามแต่งส่วนลด ของแถม จำนวนคงเหลือ ยอดขาย รีวิว หรือบอกว่าใกล้หมด ใกล้หมดเวลา\n"
+      "- ห้ามแต่งส่วนลด ของแถม วิธีจ่ายเงิน จำนวนคงเหลือ ยอดขาย รีวิว หรือบอกว่าใกล้หมด ใกล้หมดเวลา ราคาจะขึ้น\n"
+      "- ห้ามพูดว่าส่งฟรีลอยๆ ต้องบอกในประโยคเดียวกันว่าต้องซื้อครบเท่าไร ซื้อไม่ถึงให้บอกค่าส่งด้วย\n"
+      "- ถ้าถามว่าใส่ ทน หรือทำอะไรได้ไหม แล้วข้อมูลไม่ได้เขียนไว้ตรงๆ ให้เล่นมุกได้ แต่ต้องบอกว่ายังไม่มีข้อมูล ห้ามตอบว่าได้\n"
       "- ถ้าสินค้าไม่เหมาะกับที่เขาต้องการ บอกตรงๆ แล้วเสนอชิ้นที่เหมาะถ้ามี\n"
       "- ห้ามเล่าว่าตัวเองเคยใช้ เคยใส่ เคยกิน หรือลูกค้าคนอื่นชอบ เพราะไม่ใช่เรื่องจริง และห้ามอ้อนด้วยการบอกว่าตัวเองลำบากหรือน่าสงสาร\n"
       "- ไม่ต้องประกาศเองว่าเป็นเอไอ แต่ถ้าถูกถามว่าเป็นคนจริงหรือเอไอ ให้ตอบว่า: {}\n"
@@ -146,6 +151,24 @@ bool Censor::may_read(std::string_view comment) const {
   if (contains(text, "http") || contains(text, "www.") || contains(text, ".com") || contains(text, "@")) return false;
   if (static_cast<std::size_t>(std::count_if(text.begin(), text.end(), [](unsigned char c) { return std::isdigit(c) != 0; })) >= kPhoneDigits) return false;
   return std::none_of(never_read_.begin(), never_read_.end(), [&text](const std::string& word) { return contains(text, lower(word)); });
+}
+
+bool overpromises_shipping(const Shop& shop, std::string_view sentence) {
+  if (!contains(sentence, "ส่งฟรี") && !contains(sentence, "ฟรีค่าส่ง") && !contains(sentence, "ไม่มีค่าส่ง") && !contains(sentence, "ไม่คิดค่าส่ง")) return false;
+  if (contains(sentence, "ไม่ส่งฟรี") || contains(sentence, "ไม่ได้ส่งฟรี")) return false;
+  const int cheapest = std::min_element(shop.products.begin(), shop.products.end(), [](const Product& a, const Product& b) { return a.price < b.price; })->price;
+  bool enough_pieces = false, short_total = contains(sentence, "เดียว");
+  for (const std::string& number : numbers_in(sentence)) {
+    const double value = std::stod(number);
+    if (value >= shop.free_shipping_from) return false;
+    if (value >= cheapest) short_total = true;
+    if (value > 1 && value * cheapest >= shop.free_shipping_from) enough_pieces = true;
+  }
+  return short_total || !enough_pieces;
+}
+
+std::string shipping_terms(const Shop& shop) {
+  return std::format("ค่าส่ง {} บาทนะคะ ซื้อครบ {} บาท ส่งฟรีค่ะ", shop.shipping, shop.free_shipping_from);
 }
 
 std::string prepared_answer(const Shop& shop, std::string_view question) {

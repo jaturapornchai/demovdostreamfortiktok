@@ -4,11 +4,15 @@
 
 #include <winhttp.h>
 
+#include <filesystem>
 #include <functional>
 #include <memory>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "live_presenter/helper_process.h"
 
 namespace cloneface {
 
@@ -35,10 +39,15 @@ class StreamReader {
   Usage usage_;
 };
 
-// ตัวคิดคำตอบ ถามโมเดลภาษาของ DeepSeek ผ่านอินเทอร์เน็ต
+// ตัวคิดคำตอบ โมเดลภาษา Qwen4 ในเครื่องนี้ เปิดผ่านโปรแกรม Basalt ซึ่งปิดไปพร้อมโปรแกรมนี้ ไม่มีข้อความใดออกอินเทอร์เน็ต
 class Brain {
  public:
-  explicit Brain(std::string key);
+  struct Files {
+    std::filesystem::path engine, model;  // basalt.exe กับไฟล์ .basalt
+    std::filesystem::path folder;         // ที่เก็บค่าที่ตั้งกับบันทึกของ Basalt
+  };
+  // รอจนโมเดลพร้อมตอบ ต้องเรียกหลังโมเดลอื่นบนการ์ดจอโหลดครบ เพราะ Basalt ใช้ความจำการ์ดจอเท่าที่เหลือตอนเปิด
+  Brain(const Files& files, const std::stop_token& stop);
 
   // เรียก on_text ทุกครั้งที่ข้อความมาเพิ่ม เลิกฟังเมื่อมันคืน false
   Usage ask(const std::vector<Message>& messages, const std::function<bool(std::string_view)>& on_text) const;
@@ -50,8 +59,12 @@ class Brain {
   };
   using Handle = std::unique_ptr<HINTERNET, Close>;
 
-  std::string key_;
+  Handle request(const wchar_t* method, const wchar_t* path) const;
+  enum class Stage { kIdle, kLoading, kReady };
+  Stage stage() const;
+
   Handle internet_, server_;  // เปิดค้างไว้ คำถามถัดไปไม่ต้องต่อใหม่
+  std::unique_ptr<HelperProcess> engine_;
 };
 
 }  // namespace cloneface

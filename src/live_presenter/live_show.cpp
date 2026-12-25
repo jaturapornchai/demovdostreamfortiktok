@@ -79,7 +79,8 @@ Host::Files files_of(const fs::path& root) {
   const std::string python = setting(root, "VOICE_PYTHON");
   if (python.empty()) throw std::runtime_error("ยังไม่ได้ตั้ง VOICE_PYTHON ในไฟล์ .env (python.exe ที่ลง OmniVoice ไว้) ดูตัวอย่างใน .env.example");
   fs::create_directories(root / "out");
-  return {root / "models/ditto", wide(python), root / "src/live_presenter/voice_worker.py", root / "shop/voice.wav", root / "out/voice.log"};
+  return {root / "models/ditto", wide(python), root / "src/live_presenter/voice_worker.py", root / "shop/voice.wav", root / "out/voice.log",
+          {wide(setting(root, "QWEN_ENGINE")), wide(setting(root, "QWEN_MODEL")), root / "out"}};
 }
 
 // ข้อความจากหน้าเว็บ ตัดอักขระควบคุมและส่วนที่ยาวเกิน ว่างคือไม่มีอะไรให้อ่าน
@@ -138,7 +139,7 @@ class LiveShow {
         target_({&canvas_}),
         speaker_([this](double when, std::span<const std::int16_t> samples) { send_sound(when, samples); }),
         talker_(speaker_),
-        host_(shop_, setting(root, "DEEPSEEK_API_KEY"), files_of(root), speaker_, talker_),
+        host_(shop_, files_of(root), speaker_, talker_),
         painter_(root / "models", {shop_.host_picture}, [this](double when) { return talker_.pose(when); }, files_of(shop_.films)),
         encoder_({kPicture, kRate}, [this](VideoEncoder::Picture picture) { send_picture(std::move(picture)); }) {
     screen_.set_picture(cv::imread(shop_.host_picture.string()));
@@ -235,6 +236,7 @@ class LiveShow {
     if (ready && ready_at_ == 0) ready_at_ = now;
     host_.rest(!watched);
     painter_.rest(feed_.viewers() == 0 && !checking());
+    painter_.yield(host_.voicing());
     if (ready && watched && crowded_) {
       if (std::optional<Comment> comment = crowd_.next(now)) receive(std::move(*comment));
       if (now > next_heart_) {

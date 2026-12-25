@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <exception>
@@ -41,6 +42,7 @@ class Host {
   struct Files {
     std::filesystem::path models;  // speech_motion
     std::filesystem::path python, worker, reference, log;  // voice
+    Brain::Files brain;                                    // ว่างคือไม่ใช้ตัวคิด ตอบจากคำตอบที่เตรียมไว้
   };
   // ตอบหนึ่งข้อความใช้เวลาเท่าไร วินาทีจาก now_seconds
   struct Reply {
@@ -57,8 +59,7 @@ class Host {
     double voicing = 0, acting = 0, spoken = 0;  // วินาทีรวมที่ใช้สร้างเสียง สร้างท่า และความยาวเสียงที่ได้
   };
 
-  // key ว่างคือไม่ใช้ตัวคิด ตอบจากคำตอบที่เตรียมไว้
-  Host(const Shop& shop, std::string key, Files files, Speaker& speaker, Talker& talker);
+  Host(const Shop& shop, Files files, Speaker& speaker, Talker& talker);
   ~Host();
 
   void hear(Comment comment);
@@ -71,6 +72,7 @@ class Host {
   void see(const std::string& film);
 
   bool ready() const;
+  bool voicing() const { return voicing_; }  // กำลังสร้างเสียงหรือท่าบนการ์ดจอ
   std::string trouble() const;  // ว่างคือไม่มีปัญหา
   Log log() const;
   void check() const;  // โยนข้อผิดพลาดของ thread
@@ -79,8 +81,10 @@ class Host {
   class Thought;
 
   void run(std::stop_token stop);
+  void open_brain();
   std::optional<Comment> pick(double now);
   bool asked() const;    // มีคนรอคำตอบอยู่
+  bool typed() const;    // คนที่รอนั้นพิมพ์เข้ามาจริง ไม่ใช่ลูกค้าจำลอง
   bool resting() const;
   std::string seen_film() const;
   void answer(const Comment& comment);
@@ -88,11 +92,13 @@ class Host {
   // ถามตัวคิดแล้วพูดทีละประโยค question ว่างคือพูดขาย ซึ่งหยุดเมื่อมีคนถาม
   std::string talk(const std::string& request, const std::string& question, const std::string& prepared, Line line, Reply* reply);
   // คืนเวลาที่จะเริ่มได้ยิน 0 คือไม่ได้พูด
-  double say(const std::string& text, Line line, bool answering);
-  bool wait_turn(bool answering);
-  bool unwanted(bool answering) const;  // เลิกพูดได้แล้ว
+  double say(const std::string& text, Line line, const Reply* reply);
+  bool wait_turn(const Reply* reply);
+  // เลิกพูดได้แล้ว reply ว่างคือกำลังพูดขาย ซึ่งหยุดเมื่อมีคนถาม ส่วนคำตอบหยุดเมื่อมีคนพิมพ์เข้ามาจริง
+  bool unwanted(const Reply* reply) const;
   std::vector<Message> conversation(const std::string& request) const;
 
+  std::atomic<bool> voicing_ = false;
   const Shop shop_;
   const Censor censor_;
   const Files files_;

@@ -18,6 +18,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -100,6 +101,9 @@ void test_sentences() {
     parts.push_back(splitter.rest());
     same("ตัดประโยค ท่อนละ " + std::to_string(step) + " ไบต์", joined(parts), "มีไซซ์ 36 ถึง 44 ค่ะ|ใส่สบายมากเลยนะคะ|กดตะกร้าได้เลย");
   }
+  SentenceSplitter splitter;  // ไม่มีคำลงท้ายเลย ต้องตัดเอง แต่ไม่แยกตัวเลขจากหน่วย
+  const std::vector<std::string> parts = splitter.add("แก้วใบนี้สีเขียวพาสเทลวางในครัวน่ารักมากเลย เก็บเย็นได้นานถึง 12 ชั่วโมง ถือสบายเพราะมีหูจับ");
+  same("ตัดประโยคยาว", joined(parts), "แก้วใบนี้สีเขียวพาสเทลวางในครัวน่ารักมากเลย เก็บเย็นได้นานถึง 12 ชั่วโมง");
 }
 
 void test_stream() {
@@ -107,7 +111,7 @@ void test_stream() {
       "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n: keep-alive\n\n"
       "data: {\"choices\":[{\"delta\":{\"content\":\"มีค่ะ\"}}]}\r\n\r\n"
       "data: {\"choices\":[{\"delta\":{\"content\":\" พี่ๆ\"},\"finish_reason\":\"stop\"}],"
-      "\"usage\":{\"prompt_tokens\":100,\"prompt_cache_hit_tokens\":60,\"prompt_cache_miss_tokens\":40,\"completion_tokens\":7}}\n\ndata: [DONE]\n\n";
+      "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":7,\"prompt_tokens_details\":{\"cached_tokens\":60}}}\n\ndata: [DONE]\n\n";
   for (const std::size_t step : {std::size_t{1}, std::size_t{7}, bytes.size()}) {
     StreamReader reader;
     std::string text;
@@ -115,6 +119,20 @@ void test_stream() {
     same("คำตอบทยอยส่ง ท่อนละ " + std::to_string(step) + " ไบต์", text, "มีค่ะ พี่ๆ");
     holds("คำตอบทยอยส่ง: รู้ว่าจบและนับ token", reader.finished() && reader.usage().cached == 60 && reader.usage().fresh == 40 && reader.usage().written == 7);
   }
+}
+
+// ร้านขายแก้วใบละ 289 บาท ค่าส่ง 30 บาท ครบ 300 บาทส่งฟรี
+void test_shipping(Shop shop) {
+  shop.products = {{"แก้ว", "แก้ว", 289, {}, {}}};
+  shop.shipping = 30;
+  shop.free_shipping_from = 300;
+  for (const char* wrong : {"กดตะกร้าใบเดียวส่งฟรี 289 บาทน้า", "289 บาทส่งฟรีน้า", "ใบเดียวก็ส่งฟรีค่ะ", "ส่งฟรีด้วยน้า", "ซื้อ 1 ใบ ส่งฟรี", "289 บาท ไม่มีค่าส่งค่ะ"}) {
+    holds(std::string("ค่าส่ง: พูดไม่ได้ ") + wrong, overpromises_shipping(shop, wrong));
+  }
+  for (const char* right : {"ซื้อครบ 300 บาท ส่งฟรีค่ะ", "2 ใบ 578 บาท ส่งฟรีเลย", "กด 2 ใบส่งฟรีเลยน้า", "ใบเดียวยังไม่ส่งฟรีนะคะ", "289 บาท บวกค่าส่ง 30 บาทค่ะ"}) {
+    holds(std::string("ค่าส่ง: พูดได้ ") + right, !overpromises_shipping(shop, right));
+  }
+  holds("ค่าส่ง: ประโยคที่พูดแทนถูกเอง", !overpromises_shipping(shop, shipping_terms(shop)));
 }
 
 void test_shop(const Shop& shop) {
@@ -136,7 +154,8 @@ void test_shop(const Shop& shop) {
   holds("ตรวจคำพูด: อ้างว่าเป็นคนจริงไม่ได้", !censor.allows("หนูเป็นคนจริงค่ะ", ""));
   holds("ตรวจคำพูด: บอกว่าไม่ใช่คนจริงได้", censor.allows("หนูไม่ใช่คนจริงนะคะ", ""));
   holds("ตรวจคำพูด: คำตอบเรื่องเอไอที่เตรียมไว้ผ่าน", censor.allows(shop.ai_answer, "") && censor.allows(shop.unknown_answer, ""));
-  for (const Faq& entry : shop.faq) holds("ตรวจคำพูด: คำตอบที่เตรียมไว้ผ่าน (" + entry.words.front() + ")", censor.allows(entry.answer, ""));
+  for (const Faq& entry : shop.faq) holds("ตรวจคำพูด: คำตอบที่เตรียมไว้ผ่าน (" + entry.words.front() + ")", censor.allows(entry.answer, "") && !overpromises_shipping(shop, entry.answer));
+  test_shipping(shop);
   holds("อ่านข้อความ: คำถามปกติ", censor.may_read("มีไซซ์ 40 ไหมคะ"));
   holds("อ่านข้อความ: เบอร์โทรไม่อ่าน", !censor.may_read("โทร 081-234-5678 นะ"));
   holds("อ่านข้อความ: ลิงก์ไม่อ่าน", !censor.may_read("ดูที่ https://example.com"));
@@ -333,9 +352,10 @@ void test_reading() {
   holds("อ่านแชท: ข้อความที่ไม่ควรอ่านออกเสียง บอกแค่ชื่อ", reading_of(comment, false).find(comment.text) == std::string::npos);
 }
 
-void test_viewers(const fs::path& root) {
+void test_viewers(const fs::path& root, const Shop& real) {
   Viewers viewers(root / "shop" / "viewers.json");
   std::vector<Comment> seen;
+  std::set<std::string> asked;
   int fewest = 1000;
   for (double now = 1; now < 601; now += 0.1) {
     if (const auto comment = viewers.next(now)) seen.push_back(*comment);
@@ -347,6 +367,13 @@ void test_viewers(const fs::path& root) {
   bool repeated = false;
   for (std::size_t i = 1; i < seen.size(); ++i) repeated |= seen[i].text == seen[i - 1].text || seen[i].name == seen[i - 1].name;
   holds("คนดูจำลอง: ไม่ถามซ้ำติดกัน", !repeated);
+  const Censor censor(real);
+  for (double now = 1000; now < 40000; now += 1) {  // นานพอให้ถามครบทุกข้อ
+    if (const auto comment = viewers.next(now); comment && comment->kind == Comment::Kind::kQuestion && asked.insert(comment->text).second) {
+      if (!censor.may_read(comment->text) || !is_readable(comment->text, real.spoken)) same("คนดูจำลอง: คำถามที่อ่านออกเสียงไม่ได้", comment->text, "");
+    }
+  }
+  at_least("คนดูจำลอง: คำถามที่ไม่ซ้ำกัน", static_cast<double>(asked.size()), 80);
 }
 
 // ที่ส่งไปหน้าเว็บต้องครบทุกตัวอย่างเสียง ไม่ซ้ำ และเริ่มตรงเวลาที่บอกไว้
@@ -681,7 +708,7 @@ int main(int argc, char** argv) try {
   test_next_pitch(real);
   test_deck();
   test_reading();
-  test_viewers(root);
+  test_viewers(root, real);
   test_live_feed();
   test_first_picture();
   test_public_door();

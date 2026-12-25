@@ -26,6 +26,18 @@ def call(path, body=None):
     return json.load(urllib.request.urlopen(request, timeout=30))
 
 
+def wait_for(job):
+    """รอจนถ่ายเสร็จ การ์ดจอไม่ว่างทำให้ ComfyUI ตอบช้าเกินเวลาได้ จึงถามใหม่ แต่ถ้า ComfyUI ปิดไปแล้วให้ล้ม"""
+    while True:
+        try:
+            done = call(f"/history/{job}")
+            if job in done:
+                return done[job]["status"]
+        except TimeoutError:
+            pass
+        time.sleep(3)
+
+
 def read(path, *options):
     raw = subprocess.run(["ffmpeg", "-v", "error", *options, "-i", str(path), "-vf", f"scale={W}:{H}:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
     return np.frombuffer(raw, np.uint8).reshape(-1, H, W, 3)
@@ -92,9 +104,7 @@ def shoot(work, name, prompt, steps, seed, tail, last):
         shutil.rmtree(folder, ignore_errors=True)
         begun = time.time()
         job = call("/prompt", {"prompt": graph(prompt, name, steps, seed, tail, last)})["prompt_id"]
-        while job not in (done := call(f"/history/{job}")):
-            time.sleep(3)
-        status = done[job]["status"]
+        status = wait_for(job)
         if status["status_str"] != "success":
             raise SystemExit(name + " ไม่สำเร็จ: " + json.dumps(status["messages"][-1], ensure_ascii=False)[:1500])
         print(name, f"{time.time() - begun:.0f} วินาที", flush=True)

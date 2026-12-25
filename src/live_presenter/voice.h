@@ -1,12 +1,12 @@
 #pragma once
 
-#include <windows.h>
-
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
+
+#include "live_presenter/helper_process.h"
 
 namespace cloneface {
 
@@ -29,16 +29,12 @@ class Voice {
   Sound say(const std::string& text);
 
  private:
-  struct Close {
-    void operator()(HANDLE handle) const { CloseHandle(handle); }
-  };
-  using Handle = std::unique_ptr<void, Close>;
-
   void start(const std::filesystem::path& python, const std::filesystem::path& worker, const std::filesystem::path& reference, const std::filesystem::path& log);
   void read(void* data, std::size_t bytes);
 
   std::filesystem::path log_;
-  Handle job_, process_, input_, output_;
+  OwnedHandle input_, output_;
+  std::unique_ptr<HelperProcess> worker_;
 };
 
 }  // namespace cloneface

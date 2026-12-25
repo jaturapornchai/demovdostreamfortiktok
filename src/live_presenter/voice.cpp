@@ -34,33 +34,14 @@ Voice::Voice(const std::filesystem::path& python, const std::filesystem::path& w
 void Voice::start(const std::filesystem::path& python, const std::filesystem::path& worker, const std::filesystem::path& reference, const std::filesystem::path& log) {
   std::filesystem::create_directories(log.parent_path());
   const auto [child_input, our_input] = pipe(true);
-  const Handle child_reads(child_input);
+  const OwnedHandle child_reads(child_input);
   input_.reset(our_input);
   const auto [our_output, child_output] = pipe(false);
-  const Handle child_writes(child_output);
+  const OwnedHandle child_writes(child_output);
   output_.reset(our_output);
-  SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
-  const HANDLE log_file = CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-  require(log_file != INVALID_HANDLE_VALUE, "ไฟล์บันทึก");
-  const Handle child_errors(log_file);
-
-  job_.reset(CreateJobObjectW(nullptr, nullptr));
-  JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-  limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-  require(SetInformationJobObject(job_.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits)), "กลุ่มโปรแกรม");
-
-  STARTUPINFOW startup{sizeof(startup)};
-  startup.dwFlags = STARTF_USESTDHANDLES;
-  startup.hStdInput = child_reads.get();
-  startup.hStdOutput = child_writes.get();
-  startup.hStdError = child_errors.get();
-  std::wstring command = std::format(L"\"{}\" -X utf8 \"{}\" \"{}\"", python.wstring(), worker.wstring(), reference.wstring());
-  PROCESS_INFORMATION process{};
-  require(CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &startup, &process), "โปรแกรม Python");
-  process_.reset(process.hProcess);
-  const Handle thread(process.hThread);
-  require(AssignProcessToJobObject(job_.get(), process.hProcess), "กลุ่มโปรแกรม");
-  ResumeThread(process.hThread);
+  const OwnedHandle child_errors = helper_log(log.wstring());
+  worker_ = std::make_unique<HelperProcess>(std::format(L"\"{}\" -X utf8 \"{}\" \"{}\"", python.wstring(), worker.wstring(), reference.wstring()),
+                                            HelperProcess::Ends{child_reads.get(), child_writes.get(), child_errors.get()});
 }
 
 void Voice::read(void* data, std::size_t bytes) {

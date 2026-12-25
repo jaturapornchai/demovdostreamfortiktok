@@ -124,9 +124,9 @@ class Host::Thought {
   std::future<void> work_;  // ท้ายสุด จึงจบก่อนของอื่นถูกทำลาย
 };
 
-Host::Host(const Shop& shop, std::string key, Files files, Speaker& speaker, Talker& talker)
-    : shop_(shop), censor_(shop), files_(std::move(files)), speaker_(speaker), talker_(talker), brain_(key.empty() ? nullptr : std::make_unique<Brain>(std::move(key))),
-      trouble_(brain_ ? "" : "ไม่มี DEEPSEEK_API_KEY ใน .env จึงใช้คำตอบที่เตรียมไว้"), thread_([this](std::stop_token stop) {
+Host::Host(const Shop& shop, Files files, Speaker& speaker, Talker& talker)
+    : shop_(shop), censor_(shop), files_(std::move(files)), speaker_(speaker), talker_(talker),
+      thread_([this](std::stop_token stop) {
         try {
           run(stop);
         } catch (...) {
@@ -194,6 +194,11 @@ bool Host::asked() const {
   return std::any_of(comments_.begin(), comments_.end(), [](const Comment& c) { return c.kind != Comment::Kind::kChatter; });
 }
 
+bool Host::typed() const {
+  const std::scoped_lock lock(mutex_);
+  return std::any_of(comments_.begin(), comments_.end(), [](const Comment& c) { return c.kind == Comment::Kind::kTyped; });
+}
+
 bool Host::resting() const {
   const std::scoped_lock lock(mutex_);
   return resting_;
@@ -212,6 +217,19 @@ std::optional<Comment> Host::pick(double now) {
   return comment;
 }
 
+// ไม่มีตัวคิดก็ยังไลฟ์ได้ ด้วยคำตอบที่เตรียมไว้
+void Host::open_brain() {
+  std::string trouble;
+  try {
+    if (files_.brain.engine.empty() || files_.brain.model.empty()) throw std::runtime_error("ยังไม่ได้ตั้ง QWEN_ENGINE และ QWEN_MODEL ใน .env");
+    brain_ = std::make_unique<Brain>(files_.brain, stop_);
+  } catch (const std::exception& error) {
+    trouble = error.what() + std::string(" จึงใช้คำตอบที่เตรียมไว้");
+  }
+  const std::scoped_lock lock(mutex_);
+  trouble_ = std::move(trouble);
+}
+
 void Host::run(std::stop_token stop) {
   stop_ = stop;
   std::future<std::unique_ptr<Voice>> voice =
@@ -223,6 +241,7 @@ void Host::run(std::stop_token stop) {
   motion_ = std::make_unique<SpeechMotion>(files_.models);
   talker_.set_neutral(motion_->neutral());
   voice_ = voice.get();
+  open_brain();
   {
     const std::scoped_lock lock(mutex_);
     ready_ = true;
@@ -262,7 +281,8 @@ void Host::answer(const Comment& comment) {
   reply.answer = talk(request, comment.text, prepared, line, &reply);
   talker_.watch_chat(false);
   const std::scoped_lock lock(mutex_);
-  log_.replies.push_back(std::move(reply));
+  if (!reply.answer.empty()) log_.replies.push_back(std::move(reply));
+  else if (reply.reading == 0) comments_.push_back(comment);  // มีคนพิมพ์แทรกก่อนได้อ่าน กลับไปรอคิวใหม่
 }
 
 void Host::pitch(const Pitch& pitch) {
@@ -287,7 +307,7 @@ std::string Host::talk(const std::string& request, const std::string& question, 
     Line reading = line;
     reading.reading = true;
     reading.caption = reading_of(reply->comment, censor_.may_read(question) && is_readable(question, shop_.spoken));
-    reply->reading = say(reading.caption, reading, true);
+    reply->reading = say(reading.caption, reading, reply);
   }
   std::string spoken;
   bool refused = false;
@@ -305,11 +325,12 @@ std::string Host::talk(const std::string& request, const std::string& question, 
       refused = true;
       return false;
     }
-    if (!wait_turn(reply != nullptr)) return false;
+    if (overpromises_shipping(shop_, sentence)) sentence = shipping_terms(shop_);
+    if (!wait_turn(reply)) return false;
     line.caption = sentence;
     line.coaxing = is_coaxing(sentence);
-    const double start = say(sentence, line, reply != nullptr);
-    if (start == 0 && unwanted(reply != nullptr)) return false;
+    const double start = say(sentence, line, reply);
+    if (start == 0 && unwanted(reply)) return false;
     if (reply != nullptr && reply->answering == 0) reply->answering = start;
     talker_.watch_chat(false);
     spoken += (spoken.empty() ? "" : " ") + sentence;
@@ -322,7 +343,7 @@ std::string Host::talk(const std::string& request, const std::string& question, 
   Thought::Result result;
   if (thought) result = thought->result();
   if (reply != nullptr && refused) speak(shop_.unknown_answer);
-  if (spoken.empty() && !stop_.stop_requested() && (reply != nullptr || !asked())) {  // ตัวคิดใช้ไม่ได้
+  if (spoken.empty() && !unwanted(reply)) {  // ตัวคิดใช้ไม่ได้
     SentenceSplitter splitter;
     std::vector<std::string> sentences = splitter.add(prepared);
     sentences.push_back(splitter.rest());
@@ -330,8 +351,10 @@ std::string Host::talk(const std::string& request, const std::string& question, 
       if (!speak(std::move(sentence))) break;
     }
   }
-  history_.push_back({"user", request});
-  history_.push_back({"assistant", std::format("[{}] {}", line.product, spoken)});
+  if (!spoken.empty()) {
+    history_.push_back({"user", request});
+    history_.push_back({"assistant", std::format("[{}] {}", line.product, spoken)});
+  }
   while (history_.size() > kRemembered) history_.pop_front();
   const std::scoped_lock lock(mutex_);
   if (brain_) trouble_ = result.trouble.empty() ? "" : result.trouble + " ใช้คำตอบที่เตรียมไว้แทน";
@@ -343,22 +366,29 @@ std::string Host::talk(const std::string& request, const std::string& question, 
 }
 
 // รอจนเหลือไม่เกินประโยคที่กำลังพูด จะได้เปลี่ยนเรื่องทันเมื่อมีคนถาม false คือเลิกพูดได้แล้ว
-bool Host::wait_turn(bool answering) {
+bool Host::wait_turn(const Reply* reply) {
   while (speaker_.waiting() > 0) {
-    if (unwanted(answering)) return false;
+    if (unwanted(reply)) return false;
     std::this_thread::sleep_for(std::chrono::milliseconds(15));
   }
-  return !unwanted(answering);
+  return !unwanted(reply);
 }
 
-bool Host::unwanted(bool answering) const { return stop_.stop_requested() || (!answering && (asked() || resting())); }
+bool Host::unwanted(const Reply* reply) const {
+  if (stop_.stop_requested()) return true;
+  if (reply == nullptr) return asked() || resting();
+  return reply->comment.kind != Comment::Kind::kTyped && typed();
+}
 
-double Host::say(const std::string& text, Line line, bool answering) {
+double Host::say(const std::string& text, Line line, const Reply* reply) {
   const double began = now_seconds();
+  voicing_ = true;
   Sound sound = voice_->say(speakable(text, shop_.spoken));
   const double voiced = now_seconds();
-  if (sound.speaker.empty() || unwanted(answering)) return 0;
-  std::vector<Motion> acts = motion_->act(sound.ear);
+  const bool wanted = !sound.speaker.empty() && !unwanted(reply);
+  std::vector<Motion> acts = wanted ? motion_->act(sound.ear) : std::vector<Motion>();
+  voicing_ = false;
+  if (!wanted) return 0;
   {
     const std::scoped_lock lock(mutex_);
     ++log_.sentences;

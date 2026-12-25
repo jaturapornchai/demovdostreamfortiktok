@@ -55,6 +55,7 @@ class Painter {
   void calibrate();   // หาหน้านิ่งของคนหน้ากล้องใหม่
   void cue(Cue cue);  // แทนของเก่าที่ยังไม่ได้วาด
   void rest(bool resting);  // ไม่มีคนดูก็หยุดวาด คืนการ์ดจอ
+  void yield(bool yielding);  // ให้คนอื่นใช้การ์ดจอก่อน จนกว่าภาพที่วาดล่วงหน้าไว้ใกล้หมด
 
   // ภาพใหม่ล่าสุดที่ถึงเวลาเห็นแล้ว ณ เวลา when ว่างคือยังเป็นภาพเดิม
   std::optional<Frame> take(double when);
@@ -84,7 +85,7 @@ class Painter {
   mutable std::mutex mutex_;
   std::condition_variable_any changed_;
   Request request_;
-  bool resting_ = false;
+  bool resting_ = false, yielding_ = false;
   std::deque<Frame> frames_;  // เรียงตามเวลา
   State state_ = State::kLoading;
   std::string trouble_;
