@@ -14,7 +14,7 @@
 namespace cloneface {
 
 struct StageView {
-  float zoom = 0;   // 0 คือใบหน้า 1 คือเต็มตัว
+  float zoom = 0;   // 0 คือใบหน้า 1 คือเต็มตัว -1 คือจ่อดูผิว
   float yaw = 0;    // เรเดียน บวกคือเห็นด้านซ้ายของตัวละคร
   float pitch = 0;  // เรเดียน บวกคือมองจากด้านบน
   float shift = 0;  // เลื่อนตัวละครไปทางขวาของภาพ หน่วยเป็นครึ่งความกว้างภาพ
@@ -46,11 +46,15 @@ class Stage {
  private:
   struct Canvas;  // พื้นที่วาดขนาดเท่า framebuffer
 
-  // strands คือสัดส่วนของเส้นผมที่วาด
-  enum class Pieces { kAll, kHairline, kOthers };
-  void draw_model(const GpuProgram& program, const GpuModel& model, float strands, Pieces pieces) const;
-  void draw_actors(const GpuProgram& program, float strands, Pieces pieces) const;
-  void draw_critters(const GpuProgram& program, const std::vector<CritterFrame>& frames, float strands) const;
+  enum class Pieces { kAll, kHairline, kCurved, kOthers };
+  struct Detail {
+    float strands;  // สัดส่วนของเส้นผมที่วาด
+    bool coarse;    // ใช้โครงหยาบของชิ้นที่มี
+  };
+  void draw_model(const GpuProgram& program, const GpuModel& model, Detail detail, Pieces pieces) const;
+  void draw_actors(const GpuProgram& program, Detail detail, Pieces pieces) const;
+  void draw_critters(const GpuProgram& program, const std::vector<CritterFrame>& frames, Detail detail) const;
+  void time_actors();
 
   SceneRenderer scene_;
   HairInertia inertia_;
@@ -58,12 +62,16 @@ class Stage {
   CritterModels critter_models_;
   Critters critters_;
   cv::Vec3f skin_tone_{1, 1, 1}, hair_color_{1, 1, 1};
+  Eigen::Vector3f build_ = Eigen::Vector3f::Zero();
   Eigen::Matrix<float, 3, kJointCount> joints_;
   std::vector<std::int32_t> joint_parents_;
-  std::unique_ptr<GpuProgram> actor_, hairline_, shadow_, floor_, fall_, backdrop_, glow_, finish_;
-  std::unique_ptr<GpuTexture> shadow_map_;
+  std::unique_ptr<GpuProgram> actor_, hairline_, curved_, shadow_, floor_, fall_, backdrop_, glow_, finish_;
+  std::unique_ptr<GpuTexture> shadow_map_, grain_;
   std::map<GLuint, std::unique_ptr<Canvas>> canvases_;
   GLuint shadow_target_ = 0, empty_array_ = 0, model_array_ = 0;
+  GLuint timer_ = 0;
+  bool timing_ = false;
+  double actor_time_ = 12;  // มิลลิวินาทีที่การ์ดจอใช้วาดทุกอย่างนอกจากฉากหลัง
 };
 
 }  // namespace cloneface

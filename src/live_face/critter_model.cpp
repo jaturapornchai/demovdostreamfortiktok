@@ -95,7 +95,7 @@ class Ribbons {
     std::function<Vector3f(float)> path;  // 0 ที่โคน 1 ที่ปลาย
     Vector3f side, normal;
     float width;
-    bool blade = false;  // ปลายมนแบบขนปีก ไม่ใช่ปลายแหลม
+    bool blade = false;  // ปลายมนแบบขนนก ไม่ใช่ปลายแหลม
     Vector3f root, tip;  // สี BGR
     Eigen::RowVector4f limbs;
   };
@@ -103,8 +103,11 @@ class Ribbons {
   void add(const Lock& lock) {
     const auto first = static_cast<std::uint32_t>(positions_.size());
     for (int r = 0; r <= rows_; ++r) {
-      const float t = static_cast<float>(r) / static_cast<float>(rows_);
-      const float shape = lock.blade ? std::pow(std::sin(kPi * std::clamp(0.10f + 0.90f * t, 0.0f, 0.985f)), 0.45f) : 1 - 0.92f * t * t;
+      const float even = static_cast<float>(r) / static_cast<float>(rows_);
+      // ขนนกแบ่งแถวถี่ขึ้นที่ปลาย ปลายจึงโค้งมน
+      const float t = lock.blade ? 1 - std::pow(1 - even, 1.6f) : even;
+      const float shape = lock.blade ? std::pow(std::min(1.0f, (t + 0.08f) / 0.45f), 0.6f) * std::sqrt(std::max(0.0f, 1 - std::pow(std::max(0.0f, t - 0.5f) / 0.5f, 2.6f)))
+                                     : 1 - 0.92f * t * t;
       const Vector3f center = lock.path(t), across = 0.5f * lock.width * shape * lock.side;
       for (const float sign : {-1.0f, 1.0f}) {
         positions_.push_back(center + sign * across);
@@ -149,6 +152,24 @@ class Ribbons {
   std::vector<std::uint32_t> triangles_;
 };
 
+// ขนนกหนึ่งเส้น ก้านกลางกับเส้นขนย่อยที่เฉียงไปหาปลาย ค่าเฉลี่ยใกล้ 0.86 ที่ shader ถือว่าเรียบ
+cv::Mat feather_image() {
+  cv::Mat image(1024, 256, CV_8UC3);
+  for (int y = 0; y < image.rows; ++y) {
+    for (int x = 0; x < image.cols; ++x) {
+      const float t = static_cast<float>(y) / static_cast<float>(image.rows), across = std::abs((static_cast<float>(x) + 0.5f) / static_cast<float>(image.cols) - 0.5f) / 0.4f;
+      const float barb = 120 * t - 13 * across;
+      const float parted = smooth(0.30f, 0.62f, noise(Vector3f(barb * 0.16f, 3, x < image.cols / 2 ? 5.0f : 11.0f))) * smooth(0.35f, 0.95f, across);
+      const float shaft = 0.055f * (1 - 0.75f * t);
+      float shade = 0.87f + 0.09f * std::sin(2 * kPi * barb) - 0.20f * parted;
+      shade -= 0.22f * smooth(3.2f * shaft, 1.2f * shaft, across);
+      shade = mixed(Vector3f::Constant(shade), Vector3f::Constant(1.0f), smooth(1.2f * shaft, 0.7f * shaft, across)).x();
+      image.at<cv::Vec3b>(y, x) = cv::Vec3b::all(cv::saturate_cast<std::uint8_t>(255 * shade));
+    }
+  }
+  return image;
+}
+
 struct Coat {
   int count;    // จำนวนเส้น
   float width;  // เมตร
@@ -171,7 +192,7 @@ ModelPart grow(const ModelPart& skin, const Coat& coat) {
     total += (b - a).cross(c - a).norm() / 2;
     reached.push_back(total);
   }
-  Ribbons ribbons(coat.feathers ? 3 : 2);
+  Ribbons ribbons(coat.feathers ? 9 : 2);
   std::uint32_t seed = 1;
   const auto random = [&seed] { return random_at(seed++ * 2654435761u); };
   for (int i = 0; i < coat.count; ++i) {
@@ -206,7 +227,9 @@ ModelPart grow(const ModelPart& skin, const Coat& coat) {
                  n.cross(along).normalized(), (n + 0.35f * along).normalized(), coat.width, coat.feathers,
                  color * (coat.feathers ? 0.72f : 0.62f), color * 1.06f, skin.limbs.row(static_cast<Eigen::Index>(at(face, 0)))});
   }
-  return ribbons.part();
+  ModelPart part = ribbons.part();
+  if (coat.feathers) part.texture = feather_image();
+  return part;
 }
 
 // ---------- แมวและหมา ----------
@@ -493,7 +516,7 @@ std::vector<ModelPart> build_cat() {
   std::vector<ModelPart> parts;
   ModelPart skin = furry(cat_shape, {-0.085f, -0.006f, -0.515f}, {0.085f, 0.410f, 0.320f}, 0.0022f, cat_paint);
   attach(skin, reaches_of(joints, 1), 0.026f);
-  parts.push_back(grow(skin, {95000, 0.00085f, 0.34f, cat_fur, [&](const Vector3f& p) { return quadruped_flow(joints, p); }, cat_paint}));
+  parts.push_back(grow(skin, {480000, 0.00034f, 0.34f, cat_fur, [&](const Vector3f& p) { return quadruped_flow(joints, p); }, cat_paint}));
   parts.push_back(std::move(skin));
   parts.push_back(eyes(joints.eye, kCatEye, 0.96f, true, bgr(0.72f, 0.80f, 0.28f), bgr(0.36f, 0.56f, 0.20f)));
   parts.push_back(lids(joints.eye, kCatEye, kLids, bgr(0.80f, 0.50f, 0.26f)));
@@ -515,7 +538,7 @@ std::vector<ModelPart> build_dog() {
   const auto flow = [&](const Vector3f& p) { return quadruped_flow(joints, p); };
   ModelPart skin = furry(dog_shape, {-0.130f, -0.006f, -0.530f}, {0.130f, 0.605f, 0.440f}, 0.0032f, dog_paint);
   attach(skin, reaches_of(joints, 1.5f), 0.040f);
-  parts.push_back(grow(skin, {120000, 0.00125f, 0.42f, dog_fur, flow, dog_paint}));
+  parts.push_back(grow(skin, {640000, 0.00046f, 0.42f, dog_fur, flow, dog_paint}));
   parts.push_back(std::move(skin));
   parts.push_back(eyes(joints.eye, kDogEye, 0.86f, false, bgr(0.34f, 0.17f, 0.08f), bgr(0.16f, 0.08f, 0.04f)));
   parts.push_back(lids(joints.eye, kDogEye, kLids, bgr(0.42f, 0.24f, 0.13f)));
@@ -539,7 +562,7 @@ std::vector<ModelPart> build_dog() {
   };
   ModelPart chin = furry(jaw, {-0.030f, 0.405f, 0.290f}, {0.030f, 0.462f, 0.415f}, 0.0014f, jaw_paint);
   attach(chin, kJaw);
-  parts.push_back(grow(chin, {5000, 0.0011f, 0.30f, [](const Vector3f& p) { return p.y() > 0.4375f || (p.z() > 0.392f && p.y() > 0.424f) ? 0.0f : 0.0060f; }, flow, jaw_paint}));
+  parts.push_back(grow(chin, {26000, 0.00044f, 0.30f, [](const Vector3f& p) { return p.y() > 0.4375f || (p.z() > 0.392f && p.y() > 0.424f) ? 0.0f : 0.0060f; }, flow, jaw_paint}));
   parts.push_back(std::move(chin));
   const Sdf tongue = [drooped](const Vector3f& p) {
     const Vector3f r = drooped(folded(p));
@@ -604,7 +627,7 @@ std::vector<ModelPart> build_bird() {
     return p.y() > 0.125f ? 0.0055f : 0.0120f;
   };
   const auto flow = [](const Vector3f& p) { return p.y() > 0.125f ? Vector3f(0, -0.6f, -1) : Vector3f(0, -1, -0.45f); };
-  parts.push_back(grow(skin, {9000, 0.0036f, 0.16f, length, flow, bird_paint, true}));
+  parts.push_back(grow(skin, {17000, 0.0036f, 0.16f, length, flow, bird_paint, true}));
   parts.push_back(std::move(skin));
 
   const Sdf eye = [](const Vector3f& p) { return (folded(p) - kBirdAt.eye).norm() - kBirdEye; };
@@ -637,7 +660,7 @@ std::vector<ModelPart> build_bird() {
   attach(parts.back(), kBirdLegs);
 
   const Vector3f green = bgr(0.20f, 0.55f, 0.16f), gold = bgr(0.98f, 0.74f, 0.12f), blue = bgr(0.10f, 0.25f, 0.62f), dark = bgr(0.10f, 0.16f, 0.24f);
-  Ribbons spread(8), folded_wings(8), tail(8);
+  Ribbons spread(20), folded_wings(20), tail(20);
   for (const float side : {1.0f, -1.0f}) {
     const int inner = side > 0 ? kLeftWing : kRightWing, outer = inner + 1;
     const auto place = [side](float x, float y, float z) { return Vector3f(side * x, y, z); };
@@ -685,6 +708,7 @@ std::vector<ModelPart> build_bird() {
   for (const Ribbons* feathers : {&spread, &folded_wings, &tail}) {
     parts.push_back(feathers->part());
     parts.back().bundle = 0;
+    parts.back().texture = feather_image();
   }
   return parts;
 }

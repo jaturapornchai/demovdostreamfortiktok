@@ -22,9 +22,10 @@ Quaternionf mirrored(const Quaternionf& q) { return {q.w(), q.x(), -q.y(), -q.z(
 
 ArmSkeleton left_skeleton() {
   ArmSkeleton s;
-  s.shoulder = {0.160f, 0.082f, -0.014f};
-  s.elbow = {0.226f, -0.175f, -0.028f};
-  s.wrist = {0.250f, -0.405f, 0.026f};
+  // ความยาวกระดูกเทียบกับความสูง 1.61 ม.: หัวไหล่ถึงศอก 0.186 (วัดจากปุ่มไหล่) ศอกถึงข้อมือ 0.146 มือ 0.108 (Drillis & Contini 1966)
+  s.shoulder = {0.156f, 0.070f, -0.014f};
+  s.elbow = {0.210f, -0.205f, -0.030f};
+  s.wrist = {0.232f, -0.435f, 0.024f};
   Matrix3f axes;
   axes.col(0) = Vector3f(0.04f, -1.0f, 0.13f).normalized();
   axes.col(1) = (Vector3f::UnitZ() - axes(2, 0) * axes.col(0)).normalized();
@@ -167,7 +168,10 @@ Eigen::Vector4f weights_at(const Vector3f& position, float from_torso) {
     return {packed(before, 1 - share), packed(first + low, share), 0, 0};
   }
 
-  const float on_arm = smooth(-0.045f, 0.045f, from_torso - from_arm) * (1 - smooth(0.07f, 0.13f, from_arm));
+  // กล้ามเนื้อบ่าฝั่งคออยู่คนละด้านของข้อไหล่กับแขน ถ้าหมุนตามแขนจะยุบลงตอนยกแขน
+  const Vector3f in_shoulder(s.shoulder.x() - std::abs(position.x()), position.y() - s.shoulder.y(), 0);
+  const float trapezius = smooth(-0.020f, 0.032f, in_shoulder.x()) * smooth(-0.050f, 0.005f, in_shoulder.y());
+  const float on_arm = smooth(-0.045f, 0.045f, from_torso - from_arm) * (1 - smooth(0.07f, 0.13f, from_arm)) * (1 - trapezius);
   if (on_arm < 0.999f) return follow_two(2 * on_arm, base);
   const Vector3f upper = (s.elbow - s.shoulder).normalized(), lower = (s.wrist - s.elbow).normalized();
   const float along = (p - s.elbow).dot(lower) / (s.wrist - s.elbow).norm();

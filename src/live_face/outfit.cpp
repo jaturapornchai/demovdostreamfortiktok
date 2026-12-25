@@ -19,7 +19,8 @@ using namespace sdf;
 // ข้อต่อซีกซ้ายของร่าง ซีกขวาได้จากการกลับ x
 // ชิ้นที่อยู่บนแขนคิดในท่าห้อยแขน แล้ว on_arm() พาไปท่ากางแขนที่ใช้ปั้นจริง
 const Vector3f kShoulder = arm_skeleton(kLeftSide).shoulder, kElbow = arm_skeleton(kLeftSide).elbow, kWrist = arm_skeleton(kLeftSide).wrist;
-const Vector3f kHip(0.082f, -0.42f, -0.006f), kKnee(0.096f, -0.80f, 0.010f), kAnkle(0.104f, -1.145f, -0.020f);
+// ต้นขา 0.245 และหน้าแข้ง 0.246 ของความสูง (Drillis & Contini 1966)
+const Vector3f kHip(0.082f, -0.375f, -0.006f), kKnee(0.096f, -0.765f, 0.010f), kAnkle(0.104f, -1.145f, -0.020f);
 
 Vector3f half(const Vector3f& p) { return {std::abs(p.x()), p.y(), p.z()}; }
 Vector3f on_arm(const Vector3f& p) { return hanging(half(p)); }
@@ -29,13 +30,18 @@ float torso(const Vector3f& p) {
   float d = ellipsoid(p, {0, -0.055f, -0.014f}, {0.150f, 0.165f, 0.100f});
   d = join(d, ellipsoid(p, {0, -0.25f, -0.004f}, {0.120f, 0.19f, 0.086f}), 0.05f);
   d = join(d, ellipsoid(p, {0, -0.385f, -0.010f}, {0.142f, 0.115f, 0.104f}), 0.05f);
-  d = join(d, limb(h, {0.0f, 0.088f, -0.018f}, kShoulder, 0.070f, 0.056f), 0.05f);
-  return join(d, limb(p, {0, 0.16f, -0.012f}, {0, 0.06f, -0.016f}, 0.052f, 0.095f), 0.04f);
+  // ไหปลาร้าออกไปถึงปุ่มไหล่ แล้วกล้ามเนื้อบ่าลาดจากคอลงมา
+  d = join(d, limb(h, {0.0f, 0.066f, -0.018f}, kShoulder + Vector3f(-0.012f, -0.002f, 0), 0.070f, 0.044f), 0.04f);
+  d = join(d, limb(h, {0.020f, 0.150f, -0.030f}, {0.120f, 0.086f, -0.024f}, 0.034f, 0.024f), 0.03f);
+  return join(d, limb(p, {0, 0.16f, -0.012f}, {0, 0.06f, -0.016f}, 0.052f, 0.088f), 0.04f);
 }
 
 // h คือจุดในท่าห้อยแขนซีกซ้าย
 float hanging_arm(const Vector3f& h, float shoulder, float elbow, float wrist) {
-  return join(limb(h, kShoulder, kElbow, shoulder, elbow), limb(h, kElbow, kWrist, elbow, wrist), 0.02f);
+  // แขนท่อนล่างหนาสุดใต้ศอกราวหนึ่งในสี่ แล้วเรียวไปหาข้อมือ
+  static const Vector3f kBelly = kElbow + 0.24f * (kWrist - kElbow) + Vector3f(0.003f, 0, 0);
+  const float lower = std::min(limb(h, kElbow, kBelly, elbow, elbow * 1.07f), limb(h, kBelly, kWrist, elbow * 1.07f, wrist));
+  return join(limb(h, kShoulder, kElbow, shoulder, elbow), lower, 0.02f);
 }
 float arm(const Vector3f& p, float shoulder, float elbow, float wrist) { return hanging_arm(on_arm(p), shoulder, elbow, wrist); }
 
@@ -47,7 +53,7 @@ float sleeve(const Vector3f& p, float shoulder, float elbow, float wrist, float 
 float leg(const Vector3f& p, float hip, float knee, float ankle) {
   const Vector3f h = half(p);
   const float d = join(limb(h, kHip, kKnee, hip, knee), limb(h, kKnee, kAnkle, knee, ankle), 0.03f);
-  return join(d, ellipsoid(h, {0.100f, -0.90f, -0.012f}, {knee * 0.98f, 0.13f, knee * 1.1f}), 0.03f);
+  return join(d, ellipsoid(h, {0.100f, -0.88f, -0.012f}, {knee * 0.98f, 0.14f, knee * 1.1f}), 0.03f);
 }
 
 float hand(const Vector3f& p) { return hand_shape(on_arm(p)); }
@@ -83,12 +89,15 @@ float laces(const Vector3f& p) {
   return d;
 }
 
-// รอยยับของผ้า: ลอนตามแนวขวางแขนขา และลอนใหญ่ไม่เป็นระเบียบ
+// รอยยับของผ้า: แนวเฉียงที่ถูกดึงจากจุดแขวน ลอนตั้งจากน้ำหนักผ้า และแนวขวางเฉพาะที่ถูกบีบ (squeeze เกิน 0.3)
 float folds_at(const Vector3f& p, float squeeze) {
-  const Vector3f bent = p + 0.018f * Vector3f(noise(p * 14), noise(p * 14 + Vector3f(5, 0, 0)), noise(p * 14 + Vector3f(0, 9, 0)));
-  const float across = noise({bent.x() * 13, bent.y() * 46, bent.z() * 13});
-  const float large = noise(bent * 11 + Vector3f(3, 1, 7));
-  return 0.0042f * squeeze * (1 - 2 * std::abs(across)) + 0.0034f * large;
+  const auto crease = [](float n) { return 1 - 2 * std::sqrt(n * n + 0.012f); };
+  const Vector3f bent = p + 0.024f * Vector3f(noise(p * 11), noise(p * 11 + Vector3f(5, 0, 0)), noise(p * 11 + Vector3f(0, 9, 0)));
+  const float aside = std::sqrt(bent.x() * bent.x() + 0.0016f);
+  const float drag = noise({(bent.y() + 0.9f * aside) * 21, (aside - 0.9f * bent.y()) * 6 + 5 * p.x(), bent.z() * 9 + 4 * p.x()});
+  const float hang = noise({bent.x() * 20, bent.y() * 4.5f, bent.z() * 20});
+  const float press = squeeze > 0.3f ? noise({bent.x() * 13, bent.y() * 42, bent.z() * 13}) : 0.5f;
+  return 0.0020f * crease(drag) + 0.0032f * hang + 0.0044f * std::max(0.0f, squeeze - 0.3f) * crease(press);
 }
 
 float folds(const Vector3f& p, float squeeze) {
@@ -106,7 +115,7 @@ class Tailor {
  public:
   Tailor& add(const Sdf& shape, const Vector3f& low, const Vector3f& high, float cell, const cv::Vec3f& bgr, Surface surface,
               Tone tone = Tone::kOwn) {
-    pieces_.push_back({shape, low, high, cell, bgr, surface, tone, {}});
+    pieces_.push_back({shape, low, high, kFine * cell, bgr, surface, tone, {}});
     return *this;
   }
 
@@ -124,8 +133,8 @@ class Tailor {
 
   // ปั้นทีละข้าง ช่องว่างระหว่างสองมือไม่ต้องคิด
   Tailor& hands(const Sdf& shape, float cell, const cv::Vec3f& bgr, Surface surface, Tone tone = Tone::kOwn, float from = 0.46f) {
-    add(shape, {from, -0.43f, -0.08f}, {0.72f, -0.11f, 0.13f}, cell, bgr, surface, tone);
-    return add(shape, {-0.72f, -0.43f, -0.08f}, {-from, -0.11f, 0.13f}, cell, bgr, surface, tone);
+    add(shape, {from, -0.47f, -0.08f}, {0.72f, -0.13f, 0.13f}, cell, bgr, surface, tone);
+    return add(shape, {-0.72f, -0.47f, -0.08f}, {-from, -0.13f, 0.13f}, cell, bgr, surface, tone);
   }
 
   Tailor& bare_hands(const Sdf& shape) {
@@ -159,7 +168,10 @@ class Tailor {
       part.tone = piece.tone;
       // ผิวที่โผล่จากคอเสื้อต่อกับคอของหัวซึ่งไม่มีเงาชุดนี้ จึงให้เงาอ่อนลง
       if (piece.tone == Tone::kSkin) {
-        part.tints = (0.2f * part.tints.array() + 0.8f).matrix();
+        for (Eigen::Index v = 0; v < part.tints.rows(); ++v) {
+          part.tints.row(v) = part.tints.row(v) * 0.2f + Eigen::RowVector3f::Constant(0.8f);
+          part.tints.row(v) += smooth(0.02f, 0.10f, part.positions(v, 1)) * smooth(0.14f, 0.10f, std::abs(part.positions(v, 0))) * (Eigen::RowVector3f::Ones() - part.tints.row(v));
+        }
         cv::parallel_for_({0, static_cast<int>(part.positions.rows())}, [&](const cv::Range& range) {
           for (int v = range.start; v < range.end; ++v) part.tints.row(v).array() *= hand_tint(on_arm(part.positions.row(v).transpose())).transpose().array();
         });
@@ -171,6 +183,7 @@ class Tailor {
   }
 
  private:
+  static constexpr float kFine = 0.45f;       // ช่องละเอียดกว่าขนาดที่แต่ละชิ้นขอ สามเหลี่ยมจึงมากขึ้นห้าเท่า
   static constexpr float kHandFrom = 0.505f;  // |x| ในท่ากางแขนที่ข้อมือเริ่ม
   struct Piece {
     Sdf shape;
@@ -194,9 +207,9 @@ float collar_height(const Vector3f& p) { return 0.146f - 0.24f * p.z(); }
 Outfit hoodie() {
   Tailor tailor;
   const auto shell = [](const Vector3f& p) {
-    const float bend = near_joint(on_arm(p), kElbow, 0.09f) + near_joint(on_arm(p), {0.245f, -0.36f, 0.015f}, 0.07f);
+    const float bend = near_joint(on_arm(p), kElbow, 0.09f) + near_joint(on_arm(p), kWrist + Vector3f(-0.005f, 0.045f, -0.011f), 0.07f);
     const float waist = smooth(-0.24f, -0.38f, p.y()) * (std::abs(p.x()) < 0.17f ? 1.0f : 0.0f);
-    float d = join(torso(p) - 0.016f - 0.010f * smooth(-0.15f, -0.33f, p.y()), sleeve(p, 0.058f, 0.050f, 0.041f, 0.215f), 0.045f);
+    float d = join(torso(p) - 0.016f - 0.010f * smooth(-0.15f, -0.33f, p.y()), sleeve(p, 0.054f, 0.046f, 0.040f, 0.215f), 0.035f);
     d -= folds(p, 0.35f + 1.3f * bend + 0.8f * waist);
     return cut(d, -0.405f - p.y() - (std::abs(p.x()) > 0.19f ? 1.0f : 0.0f), 0.012f);
   };
@@ -230,7 +243,7 @@ Outfit hoodie() {
   };
   const auto jeans = [](const Vector3f& p) {
     const float bend = near_joint(p, kKnee, 0.10f) + 1.6f * near_joint(p, {0.104f, -1.11f, -0.01f}, 0.075f);
-    float d = join(torso(p) - 0.006f, leg(p, 0.088f, 0.062f, 0.054f), 0.03f);
+    float d = join(torso(p) - 0.006f, leg(p, 0.077f, 0.062f, 0.054f), 0.03f);
     d = cut(d, p.y() + 0.33f, 0.01f) - folds(p, 0.25f + 1.2f * bend);
     const Vector3f h = half(p);
     d += 0.0016f * std::exp(-std::pow((h.z() + 0.004f) / 0.0025f, 2.0f)) * (h.x() > 0.10f ? 1.0f : 0.0f);  // ตะเข็บข้าง
@@ -261,7 +274,7 @@ Outfit armor() {
   const auto plate = [](const Vector3f& p) {
     const float ridge = 0.012f * std::exp(-std::abs(p.x()) / 0.022f) * smooth(0.02f, 0.07f, p.z());
     const float shape = torso(p) - 0.017f - ridge;
-    const float armhole = 0.074f - (on_arm(p) - Vector3f(0.196f, 0.045f, -0.014f)).norm();
+    const float armhole = 0.074f - (on_arm(p) - kShoulder - Vector3f(0.036f, -0.037f, 0)).norm();
     return cut(cut(shape, std::max(p.y() - collar_height(p) + 0.014f, -0.235f - p.y() - 0.35f * std::abs(p.x())), 0.008f), armhole, 0.010f);
   };
   const auto fauld = [](const Vector3f& p) {  // แผ่นเหล็กซ้อนรอบสะโพก
@@ -291,7 +304,7 @@ Outfit armor() {
     const Vector3f shin = (kAnkle - kKnee).normalized();
     const float down = (h - kKnee).dot(shin);
     const float crest = 0.010f * std::exp(-std::abs(h.x() - 0.10f) / 0.014f) * smooth(0, 0.05f, p.z());
-    d = std::min(d, cut(greave_leg(p) - 0.0115f - crest, std::abs(down - 0.185f) - 0.115f, 0.006f));  // เกราะแข้ง
+    d = std::min(d, cut(greave_leg(p) - 0.0115f - crest, std::abs(down - 0.203f) - 0.128f, 0.006f));  // เกราะแข้ง
     return std::min(d, ellipsoid(h, kKnee + Vector3f(0, 0.005f, 0.026f), {0.053f, 0.060f, 0.050f}));
   };
   const auto trim = [plate](const Vector3f& p) {
@@ -389,7 +402,7 @@ Outfit space_suit() {
   };
   const auto gloves = [](const Vector3f& p) {
     const Vector3f h = on_arm(p);
-    return join(glove_shape(on_arm(p), 0.0060f), limb(h, {0.246f, -0.385f, 0.024f}, {0.252f, -0.425f, 0.029f}, 0.040f, 0.030f), 0.012f);
+    return join(glove_shape(on_arm(p), 0.0060f), limb(h, kWrist + Vector3f(-0.004f, 0.020f, -0.002f), kWrist + Vector3f(0.002f, -0.020f, 0.003f), 0.040f, 0.030f), 0.012f);
   };
   const auto boots = [](const Vector3f& p) {
     const Vector3f h = half(p);
@@ -474,37 +487,42 @@ Outfit dress() {
   return tailor.finish();
 }
 
+// ผิวอกเหนือชายล่างของคอมุดเข้าใต้คอ
+float chest_skin(const Vector3f& p) { return bust_distance(p) + 0.014f * smooth(0.112f, 0.150f, p.y()); }
+
 // เสื้อยืดคอกลมกับกางเกงขายาว
 Outfit tee() {
   Tailor tailor;
   // ระยะจากขอบคอกลม บวกคืออยู่ข้างนอก ช่องคือทรงกระบอกรอบลำคอเหนือระนาบที่ลาดลงข้างหน้า
-  const auto neckline = [](const Vector3f& p) { return cut(std::hypot(p.x(), p.z() + 0.014f) - 0.090f, 0.112f - 0.40f * p.z() - p.y(), 0.030f); };
+  const auto neckline = [](const Vector3f& p) { return cut(std::hypot(p.x(), p.z() + 0.014f) - 0.092f, 0.111f - 0.34f * p.z() - p.y(), 0.030f); };
   const auto shirt = [neckline](const Vector3f& p) {
     const Vector3f a = on_arm(p);
     const float along = (a - kShoulder).dot((kElbow - kShoulder).normalized());
-    const float drape = near_joint(a, {0.235f, -0.02f, 0}, 0.09f) + smooth(-0.22f, -0.36f, p.y()) * (std::abs(p.x()) < 0.17f ? 0.8f : 0.0f);
-    const float sleeves = cut(hanging_arm(a, 0.064f, 0.066f, 0.060f), along - 0.150f, 0.006f);
-    float d = join(torso(p) - 0.014f - 0.012f * smooth(-0.12f, -0.33f, p.y()), sleeves, 0.045f) - folds(p, 0.30f + 0.9f * drape);
+    const float drape = near_joint(a, {0.225f, -0.035f, 0}, 0.09f) + smooth(-0.24f, -0.33f, p.y()) * smooth(-0.44f, -0.37f, p.y()) * (std::abs(p.x()) < 0.17f ? 0.25f : 0.0f);
+    const float sleeves = cut(hanging_arm(a, 0.056f, 0.061f, 0.058f), along - 0.155f, 0.006f);
+    float d = join(torso(p) - 0.014f - 0.012f * smooth(-0.12f, -0.33f, p.y()), sleeves, 0.035f) - folds(p, 0.30f + 0.9f * drape);
     d = cut(d, std::max(p.y() > 0 ? -neckline(p) : -1.0f, -0.440f - p.y() - (std::abs(p.x()) > 0.20f ? 1.0f : 0.0f)), 0.006f);
     return d;
   };
   const auto neckband = [neckline](const Vector3f& p) {
     const float rib = 0.0005f * std::sin(std::atan2(p.x(), p.z() + 0.01f) * 150);
-    return cut(std::abs(torso(p) - 0.013f) - 0.0045f - rib, std::abs(neckline(p)) - 0.009f, 0.004f);
+    return cut(std::abs(torso(p) - 0.013f) - 0.0045f - rib, std::abs(neckline(p)) - 0.008f, 0.004f);
   };
   const auto trousers = [](const Vector3f& p) {
     const float bend = near_joint(p, kKnee, 0.10f) + 1.4f * near_joint(p, {0.104f, -1.11f, -0.01f}, 0.075f);
-    const float d = join(torso(p) - 0.005f, leg(p, 0.090f, 0.066f, 0.057f), 0.03f);
+    const float d = join(torso(p) - 0.005f, leg(p, 0.078f, 0.066f, 0.057f), 0.03f);
     return cut(cut(d, p.y() + 0.33f, 0.01f) - folds(p, 0.25f + 1.1f * bend), -1.155f - p.y(), 0.008f);
   };
-  const auto skin = [](const Vector3f& p) { return join(arm(p, 0.047f, 0.037f, 0.026f), hand(p), 0.012f); };
+  const auto skin = [](const Vector3f& p) {
+    return std::min(join(arm(p, 0.047f, 0.037f, 0.026f), hand(p), 0.012f), cut(chest_skin(p), std::max(p.y() - 0.17f, 0.03f - p.y()), 0.004f));
+  };
   tailor.add(shirt, kTopLow, kTopHigh, 0.0034f, {0.90f, 0.91f, 0.92f}, Surface::kCloth)
-      .add(neckband, {-0.13f, 0.02f, -0.15f}, {0.13f, 0.22f, 0.14f}, 0.0022f, {0.88f, 0.89f, 0.90f}, Surface::kCloth)
+      .add(neckband, {-0.13f, 0.02f, -0.15f}, {0.13f, 0.22f, 0.14f}, 0.0018f, {0.88f, 0.89f, 0.90f}, Surface::kCloth)
       .add(trousers, kLegLow, kLegHigh, 0.0036f, {0.20f, 0.17f, 0.15f}, Surface::kDenim)
       .add(shoe, kFootLow, kFootHigh, 0.0026f, {0.80f, 0.82f, 0.84f}, Surface::kLeather)
       .add([](const Vector3f& p) { return sole(p, 0.004f, kFloor + 0.026f); }, kFootLow, kFootHigh, 0.0026f, {0.90f, 0.92f, 0.93f}, Surface::kLeather)
       .add(laces, kFootLow, kFootHigh, 0.0018f, {0.92f, 0.94f, 0.95f}, Surface::kCloth)
-      .skin(skin, {-0.70f, -0.42f, -0.12f}, {0.70f, 0.10f, 0.16f}, 0.0020f);
+      .skin(skin, {-0.70f, -0.42f, -0.12f}, {0.70f, 0.18f, 0.16f}, 0.0020f);
   return tailor.finish();
 }
 
@@ -512,8 +530,10 @@ Outfit tee() {
 Outfit bathrobe() {
   Tailor tailor;
   // ระยะจากแนวสาบเสื้อที่ไขว้เป็นตัว V บวกคืออยู่นอกช่องคอ
-  const auto lapel = [](const Vector3f& p) { return (std::abs(p.x()) - 0.42f * (p.y() + 0.115f)) * 0.92f; };
-  const auto robe = [lapel](const Vector3f& p) {
+  const auto lapel = [](const Vector3f& p) { return (std::abs(p.x()) - 0.34f * (p.y() + 0.130f)) * 0.95f; };
+  // ระยะเข้ามาในเนื้อผ้าจากขอบปก ข้างหลังขอบอยู่ที่ต้นคอ แล้วไหลต่อเนื่องลงสาบเสื้อ
+  const auto edge = [lapel](const Vector3f& p) { return std::lerp(collar_height(p) - p.y(), lapel(p), smooth(-0.045f, 0.035f, p.z())); };
+  const auto robe = [edge](const Vector3f& p) {
     const Vector3f a = on_arm(p);
     const float along = (a - kElbow).dot((kWrist - kElbow).normalized());
     const float bend = near_joint(a, kElbow, 0.10f) + near_joint(p, {0, -0.27f, 0.05f}, 0.16f);
@@ -524,14 +544,13 @@ Outfit bathrobe() {
     const float around = 0.85f * (std::hypot(p.x() * 0.88f, p.z() + 0.004f) - radius);
     const float skirt = cut(down > 0.10f ? std::abs(around + 0.009f) - 0.009f : around, std::max(p.y() + 0.262f, -0.80f - p.y()), 0.006f);
     float d = join(join(torso(p) - 0.022f, sleeves, 0.045f), skirt, 0.02f) - 1.1f * folds(p, 0.35f + 0.8f * bend);
-    if (p.y() > -0.262f) d = cut(d, p.z() > 0 ? -lapel(p) : p.y() - collar_height(p), 0.006f);
+    if (p.y() > -0.262f) d = cut(d, -edge(p), 0.006f);
     return d;
   };
-  const auto collar = [lapel](const Vector3f& p) {
-    const float roll = 0.010f * std::exp(-std::pow(lapel(p) / 0.028f, 2.0f));
-    float d = cut(torso(p) - 0.026f - roll - 0.5f * folds(p, 0.4f), std::max({std::abs(lapel(p) - 0.020f) - 0.030f, 0.012f - p.z(), -0.262f - p.y()}), 0.010f);
-    const float back = ring(p, {0, collar_height(p) + 0.002f, -0.020f}, 0.100f, 0.094f, 0.020f * smooth(0.055f, -0.030f, p.z()));
-    return join(d, back, 0.024f);
+  const auto collar = [edge](const Vector3f& p) {
+    const float in = edge(p), behind = smooth(0.03f, -0.05f, p.z());
+    const float roll = (0.010f + 0.006f * behind) * std::exp(-std::pow(in / 0.028f, 2.0f));
+    return cut(torso(p) - 0.026f - roll - 0.5f * folds(p, 0.4f), std::max(std::abs(in - 0.020f) - 0.030f, -0.262f - p.y()), 0.010f);
   };
   const auto belt = [](const Vector3f& p) {
     float d = cut(torso(p) - 0.033f, std::abs(p.y() + 0.262f) - 0.019f, 0.008f);
@@ -545,7 +564,7 @@ Outfit bathrobe() {
     return cut(std::abs(out - 0.063f) - 0.008f, std::abs(at - 0.145f) - 0.026f, 0.008f);
   };
   const auto skin = [](const Vector3f& p) {
-    const float d = std::min(join(arm(p, 0.047f, 0.037f, 0.026f), hand(p), 0.012f), cut(torso(p) + 0.004f - 0.0135f * smooth(0.165f, 0.105f, p.y()) * smooth(-0.10f, 0.0f, p.y()), std::max(p.y() - 0.17f, -0.20f - p.y()), 0.004f));
+    const float d = std::min(join(arm(p, 0.047f, 0.037f, 0.026f), hand(p), 0.012f), cut(chest_skin(p), std::max(p.y() - 0.17f, -0.20f - p.y()), 0.004f));
     return std::min(d, cut(leg(p, 0.080f, 0.054f, 0.038f), std::max(p.y() + 0.45f, -1.19f - p.y()), 0.004f));
   };
   const auto slippers = [](const Vector3f& p) {
@@ -582,6 +601,12 @@ constexpr std::array<OutfitStyle, 6> kOutfits = {{{L"ฮู้ดกับยี
 std::size_t outfit_count() { return kOutfits.size(); }
 const wchar_t* outfit_name(std::size_t index) { return kOutfits.at(index).name; }
 Outfit build_outfit(std::size_t index) { return kOutfits.at(index).make(); }
+
+float bust_distance(const Vector3f& p) {
+  const float beside = 0.0005f + 0.0065f * smooth(0.0f, 0.05f, std::abs(p.x()));
+  const float notch = p.z() > 0 ? 0.0022f * std::exp(-(p.x() * p.x() + (p.y() - 0.108f) * (p.y() - 0.108f)) / (0.012f * 0.012f)) : 0.0f;
+  return torso(p) - std::lerp(-0.004f, beside + 0.0025f * smooth(0.115f, 0.07f, p.y()) - notch, smooth(-0.10f, 0.0f, p.y()));
+}
 
 float body_distance(const Vector3f& p) { return join(torso(p), hanging_arm(half(p), 0.058f, 0.045f, 0.035f), 0.03f); }
 

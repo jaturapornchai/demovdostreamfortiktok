@@ -21,7 +21,7 @@ foreach(property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
   set_target_properties(absl_strings PROPERTIES ${property} "${libraries}")
 endforeach()
 
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs calib3d videoio)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs calib3d video videoio)
 find_package(Ceres CONFIG REQUIRED)
 find_package(Eigen3 CONFIG REQUIRED)
 find_package(miniz CONFIG REQUIRED)
@@ -67,8 +67,14 @@ target_include_directories(cloneface_capture PUBLIC src)
 target_link_libraries(cloneface_capture PUBLIC cloneface_core PRIVATE opencv_imgproc)
 target_compile_options(cloneface_capture PRIVATE /W4 /utf-8 /external:anglebrackets /external:W0)
 
-add_executable(capture_photos src/capture/main.cpp src/capture/cameras.cpp src/capture/preview_window.cpp)
-target_link_libraries(capture_photos PRIVATE cloneface_build cloneface_capture opencv_imgproc opencv_videoio mf mfplat mfuuid ole32)
+# กล้องและหน้าต่างที่ทุกโปรแกรมใช้ร่วมกัน
+add_library(cloneface_desktop STATIC src/capture/camera_source.cpp src/capture/cameras.cpp src/core/desktop.cpp)
+target_include_directories(cloneface_desktop PUBLIC src)
+target_link_libraries(cloneface_desktop PUBLIC opencv_core opencv_videoio PRIVATE opencv_imgcodecs glfw mf mfplat mfuuid ole32)
+target_compile_options(cloneface_desktop PRIVATE /W4 /utf-8 /external:anglebrackets /external:W0)
+
+add_executable(capture_photos src/capture/main.cpp src/capture/preview_window.cpp)
+target_link_libraries(capture_photos PRIVATE cloneface_build cloneface_capture cloneface_desktop opencv_imgproc)
 target_compile_options(capture_photos PRIVATE /W4 /utf-8 /external:anglebrackets /external:W0)
 add_dependencies(capture_photos draw_landmarks) # ใช้ libLiteRt.dll ที่คัดลอกไว้ร่วมกัน
 
@@ -79,6 +85,7 @@ add_custom_command(TARGET draw_landmarks POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LITERT_SDK}/libLiteRt.dll $<TARGET_FILE_DIR:draw_landmarks>)
 
 add_library(cloneface_live STATIC
+  src/live_face/body_tracker.cpp
   src/live_face/face_geometry.cpp
   src/live_face/face_tracker.cpp
   src/live_face/glasses_detector.cpp
@@ -117,16 +124,70 @@ add_library(cloneface_stage STATIC
   src/live_face/scenes/underwater.cpp
   src/live_face/scenes/volcano.cpp
   src/live_face/sdf.cpp
+  src/live_face/skin_detail.cpp
   src/live_face/stage.cpp
   src/live_face/virtual_camera.cpp
   src/live_face/weather.cpp)
 target_link_libraries(cloneface_stage PUBLIC cloneface_build cloneface_performer PRIVATE opencv_imgcodecs opencv_imgproc)
 target_compile_options(cloneface_stage PRIVATE /W4 /utf-8 /external:anglebrackets /external:W0)
 
-add_executable(live_face src/live_face/main.cpp src/live_face/panel.cpp src/capture/cameras.cpp)
-target_link_libraries(live_face PRIVATE cloneface_performer cloneface_stage opencv_imgcodecs opencv_imgproc opencv_videoio glfw mf mfplat mfuuid ole32)
+add_executable(live_face src/live_face/main.cpp src/live_face/panel.cpp)
+target_link_libraries(live_face PRIVATE cloneface_desktop cloneface_performer cloneface_stage opencv_imgcodecs opencv_imgproc glfw)
 target_compile_options(live_face PRIVATE /W4 /utf-8 /external:anglebrackets /external:W0)
 add_dependencies(live_face draw_landmarks) # ใช้ libLiteRt.dll ที่คัดลอกไว้ร่วมกัน
+
+# ตัวรันโมเดล ONNX: DirectML มากับ ONNX Runtime ส่วน TensorRT เป็นปลั๊กอินที่โหลดตอนรัน
+set(ORT ${CMAKE_SOURCE_DIR}/third_party/onnxruntime)
+set(TENSORRT ${CMAKE_SOURCE_DIR}/third_party/tensorrt_rtx/TensorRT-RTX-EP-ABI-v0.5.1-cu13)
+add_library(onnxruntime SHARED IMPORTED)
+set_target_properties(onnxruntime PROPERTIES
+  IMPORTED_IMPLIB ${ORT}/runtimes/win-x64/native/onnxruntime.lib
+  IMPORTED_LOCATION ${ORT}/runtimes/win-x64/native/onnxruntime.dll)
+target_include_directories(onnxruntime SYSTEM INTERFACE ${ORT}/build/native/include)
+add_custom_target(neural_runtime COMMAND ${CMAKE_COMMAND} -E copy_if_different
+  ${ORT}/runtimes/win-x64/native/onnxruntime.dll
+  ${CMAKE_SOURCE_DIR}/third_party/directml/bin/x64-win/DirectML.dll
+  ${TENSORRT}/onnxruntime_providers_nv_tensorrt_rtx.dll
+  ${TENSORRT}/tensorrt_onnxparser_rtx_1_8.dll
+  ${TENSORRT}/tensorrt_plugins.dll
+  ${TENSORRT}/tensorrt_rtx_1_8.dll
+  ${CMAKE_RUNTIME_OUTPUT_DIRECTORY})
+
+add_library(cloneface_presenter STATIC
+  src/live_presenter/acting.cpp
+  src/live_presenter/brain.cpp
+  src/live_presenter/canvas.cpp
+  src/live_presenter/face_crop.cpp
+  src/live_presenter/fine_skin.cpp
+  src/live_presenter/footage.cpp
+  src/live_presenter/gaze.cpp
+  src/live_presenter/host.cpp
+  src/live_presenter/live_feed.cpp
+  src/live_presenter/live_show.cpp
+  src/live_presenter/neural_net.cpp
+  src/live_presenter/onnx_model.cpp
+  src/live_presenter/page.cpp
+  src/live_presenter/painter.cpp
+  src/live_presenter/portrait.cpp
+  src/live_presenter/screen.cpp
+  src/live_presenter/script.cpp
+  src/live_presenter/shop.cpp
+  src/live_presenter/speaker.cpp
+  src/live_presenter/speech_motion.cpp
+  src/live_presenter/talker.cpp
+  src/live_presenter/video_encoder.cpp
+  src/live_presenter/viewers.cpp
+  src/live_presenter/voice.cpp
+  src/live_presenter/wording.cpp)
+target_link_libraries(cloneface_presenter PUBLIC cloneface_build cloneface_live onnxruntime
+  PRIVATE cloneface_desktop nlohmann_json::nlohmann_json opencv_imgcodecs opencv_imgproc opencv_video opencv_videoio d2d1 dwrite ole32 windowscodecs winhttp httpapi mf mfplat mfuuid ws2_32 winmm)
+target_compile_options(cloneface_presenter PRIVATE /W4 /utf-8 /external:anglebrackets /external:W0)
+add_dependencies(cloneface_presenter neural_runtime)
+
+add_executable(live_presenter src/live_presenter/main.cpp)
+target_link_libraries(live_presenter PRIVATE cloneface_desktop cloneface_presenter opencv_imgcodecs opencv_imgproc glfw)
+target_compile_options(live_presenter PRIVATE /W4 /utf-8 /external:anglebrackets /external:W0)
+add_dependencies(live_presenter draw_landmarks) # ใช้ libLiteRt.dll ที่คัดลอกไว้ร่วมกัน
 
 enable_testing()
 add_executable(test_phase0 tests/test_phase0.cpp)
@@ -173,3 +234,15 @@ target_link_libraries(test_phase7 PRIVATE cloneface_stage opencv_imgproc)
 target_compile_options(test_phase7 PRIVATE /W4 /utf-8 /external:anglebrackets /external:W0)
 add_test(NAME phase7 COMMAND test_phase7 ${CMAKE_SOURCE_DIR})
 add_dependencies(test_phase7 draw_landmarks) # ใช้ libLiteRt.dll ที่คัดลอกไว้ร่วมกัน
+
+add_executable(test_phase8 tests/test_phase8.cpp)
+target_link_libraries(test_phase8 PRIVATE cloneface_presenter cloneface_stage opencv_imgcodecs opencv_imgproc)
+target_compile_options(test_phase8 PRIVATE /W4 /utf-8 /external:anglebrackets /external:W0)
+add_test(NAME phase8 COMMAND test_phase8 ${CMAKE_SOURCE_DIR})
+add_dependencies(test_phase8 draw_landmarks) # ใช้ libLiteRt.dll ที่คัดลอกไว้ร่วมกัน
+
+add_executable(test_phase9 tests/test_phase9.cpp)
+target_link_libraries(test_phase9 PRIVATE cloneface_presenter cloneface_desktop opencv_imgcodecs opencv_imgproc opencv_videoio)
+target_compile_options(test_phase9 PRIVATE /W4 /utf-8 /external:anglebrackets /external:W0)
+add_test(NAME phase9 COMMAND test_phase9 ${CMAKE_SOURCE_DIR})
+add_dependencies(test_phase9 draw_landmarks) # ใช้ libLiteRt.dll ที่คัดลอกไว้ร่วมกัน

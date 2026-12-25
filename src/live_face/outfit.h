@@ -19,4 +19,7 @@ Outfit build_outfit(std::size_t index);
 // ระยะจากจุดถึงลำตัวและไหล่ ใช้กันผมทะลุตัว
 float body_distance(const Eigen::Vector3f& p);
 
+// ระยะจากจุดถึงผิวอกและบ่าที่เสื้อเปิดให้เห็น คอของทุกหน้าวางชายล่างลงบนผิวนี้
+float bust_distance(const Eigen::Vector3f& p);
+
 }  // namespace cloneface

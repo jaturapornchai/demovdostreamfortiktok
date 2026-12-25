@@ -67,8 +67,8 @@ class SceneRenderer {
 
   // ฉากที่ยังไม่พร้อมจะคอมไพล์ตรงนี้
   void select(std::size_t scene, std::size_t weather);
-  // clip แปลงพิกัดฉากเป็น clip space
-  void render(SceneView& view, const Eigen::Matrix4f& clip, const Eigen::Vector3f& eye);
+  // clip แปลงพิกัดฉากเป็น clip space และ budget คือเวลาของการ์ดจอที่ใช้ได้ในเฟรมนี้ (มิลลิวินาที)
+  void render(SceneView& view, const Eigen::Matrix4f& clip, const Eigen::Vector3f& eye, double budget);
 
   SceneLight light() const;
   Air air() const;
@@ -78,7 +78,7 @@ class SceneRenderer {
   void render_environment();
   void use(const GpuProgram& program, const Eigen::Vector3f& eye) const;
   static void render_preview(const GpuProgram& program, SceneView& view);
-  static void pace(SceneView& view);
+  static void pace(SceneView& view, double budget);
 
   std::size_t scene_ = 0, weather_ = 0;
   std::vector<std::shared_ptr<const GpuProgram>> programs_;

@@ -32,7 +32,8 @@ inline float ellipsoid(const Eigen::Vector3f& p, const Eigen::Vector3f& center, 
 inline float limb(const Eigen::Vector3f& p, const Eigen::Vector3f& a, const Eigen::Vector3f& b, float ra, float rb) {
   const Eigen::Vector3f axis = b - a;
   const float t = std::clamp((p - a).dot(axis) / axis.squaredNorm(), 0.0f, 1.0f);
-  return (p - a - t * axis).norm() - (ra + (rb - ra) * t);
+  // รัศมีหยุดเปลี่ยนที่ปลายพอดี จุดต่อกับแท่งถัดไปจึงไม่หักเป็นสัน
+  return (p - a - t * axis).norm() - (ra + (rb - ra) * t * t * (3 - 2 * t));
 }
 
 inline float box(const Eigen::Vector3f& p, const Eigen::Vector3f& center, const Eigen::Vector3f& half, float round) {

@@ -3,14 +3,19 @@
 
 #include <Eigen/Geometry>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <map>
+#include <numbers>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
+#include <tuple>
 
 #include "build_head/gpu.h"
 #include "live_face/arms.h"
+#include "live_face/body_tracker.h"
 #include "live_face/hand_tracker.h"
 #include "live_face/outfit.h"
 #include "live_face/stage.h"
@@ -150,7 +155,7 @@ void test_following() {
     ArmSkeleton arm = rest;
     for (double t = from; t < to; t += 1.0 / 60) {
       if (static_cast<int>(std::lround(t * 60)) % 2 == 0) {
-        performer.observe(visible ? std::vector{hand} : std::vector<HandObservation>{}, face, image, t);
+        performer.observe(visible ? std::vector{hand} : std::vector<HandObservation>{}, {}, face, image, t);
       }
       arm = posed(kLeftSide, performer.pose(t)[kLeftSide]);
     }
@@ -159,6 +164,85 @@ void test_following() {
   at_most("เห็นมือ 0.6 วินาที แขนยกถึงที่ (เมตร)", (run(0, 0.6, true).wrist - joints[0]).norm(), 0.01);
   at_most("มือหาย 0.2 วินาที ค้างท่าเดิม (เมตร)", (run(0.6, 0.8, false).wrist - joints[0]).norm(), 0.01);
   at_most("มือหาย 2.5 วินาที แขนห้อยลง (เมตร)", (run(0.8, 3.1, false).wrist - rest.wrist).norm(), 0.01);
+}
+
+// ทิศจากไหล่ไปศอก และจากศอกไปข้อมือ ของข้างซ้าย ข้างขวาได้จากการกลับ x
+struct Reach {
+  const char* name;
+  Vector3f upper, lower;
+  double slack = 6;  // องศาที่ยอมให้ปลายแขนเบน มากขึ้นเมื่อมือชนลำตัวและต้องถูกดันออก
+};
+const std::vector<Reach> kReaches = {
+    {"กางแขนตั้งศอก", {0.95f, -0.15f, 0.10f}, {0.10f, 0.98f, 0.15f}},
+    {"กางแขนตรง", {0.97f, 0.05f, 0.12f}, {0.98f, 0.10f, 0.12f}},
+    {"ชูแขน", {0.55f, 0.82f, 0.10f}, {0.10f, 0.98f, 0.05f}},
+    {"เท้าสะเอว", {0.72f, -0.68f, -0.05f}, {-0.70f, -0.65f, 0.25f}, 24},
+};
+
+Vector3f mirrored(const Vector3f& p, Side side) { return {side == kLeftSide ? p.x() : -p.x(), p.y(), p.z()}; }
+
+// แขนท่านี้ที่กล้องเห็น คนตัวใหญ่กว่าตัวละคร
+ArmObservation seen_arm(const Reach& pose, Side side) {
+  const auto to_camera = [&](const Vector3f& p) { return Vector3f(p.x(), -p.y(), -p.z()); };
+  ArmObservation arm;
+  const Vector3f lower = to_camera(mirrored(pose.lower, side)).normalized();
+  arm.shoulder = to_camera(mirrored({0.19f, 0.5f, 0}, side));
+  arm.elbow = arm.shoulder + 0.31f * to_camera(mirrored(pose.upper, side)).normalized();
+  arm.wrist = arm.elbow + 0.27f * lower;
+  const Vector3f across = (side == kLeftSide ? 1.0f : -1.0f) * lower.cross(Vector3f::UnitZ()).normalized();
+  arm.index = arm.wrist + 0.09f * lower + 0.03f * across;
+  arm.little = arm.wrist + 0.08f * lower - 0.03f * across;
+  arm.visible = {1, 1, 1};
+  return arm;
+}
+
+double apart(const Vector3f& a, const Vector3f& b) {
+  return std::acos(std::clamp(a.normalized().dot(b.normalized()), -1.0f, 1.0f)) * 180 / std::numbers::pi;
+}
+
+// เห็นแค่แขนไม่เห็นมือ แขนตัวละครต้องอยู่ท่าเดียวกัน ยาวเท่าเดิม และเคลื่อนไหวต่อเนื่อง
+void test_arm_following() {
+  for (const Reach& reach : kReaches) {
+    BodyObservation body;
+    for (const Side side : {kLeftSide, kRightSide}) body.arms[side] = seen_arm(reach, side);
+    ArmPerformer performer;
+    std::array<Vector3f, 2> last{}, last_step{};
+    double jerk = 0, stretch = 0;
+    LimbPose limbs;
+    const auto run = [&](double from, double to, bool visible) {
+      for (double t = from; t < to; t += 1.0 / 60) {
+        if (std::lround(t * 60) % 2 == 0) performer.observe({}, visible ? std::optional(body) : std::nullopt, {}, {1280, 720}, t);
+        limbs = performer.pose(t);
+        for (const Side side : {kLeftSide, kRightSide}) {
+          const ArmSkeleton arm = posed(side, limbs[side]);
+          const ArmSkeleton& rest = arm_skeleton(side);
+          stretch = std::max(stretch, static_cast<double>(std::abs((arm.wrist - arm.elbow).norm() - (rest.wrist - rest.elbow).norm())));
+          const Vector3f step = arm.wrist - last[side];
+          if (t > 0.05) jerk = std::max(jerk, static_cast<double>((step - last_step[side]).norm()));
+          last[side] = arm.wrist;
+          last_step[side] = step;
+        }
+      }
+    };
+    run(0, 1, true);
+    const std::string name = reach.name;
+    for (const Side side : {kLeftSide, kRightSide}) {
+      const ArmSkeleton arm = posed(side, limbs[side]);
+      at_most(name + ": ทิศต้นแขน (องศา)", apart(arm.elbow - arm.shoulder, mirrored(reach.upper, side)), 6);
+      at_most(name + ": ทิศปลายแขน (องศา)", apart(arm.wrist - arm.elbow, mirrored(reach.lower, side)), reach.slack);
+    }
+    double inside = 1e9;
+    for (const Side side : {kLeftSide, kRightSide}) {
+      for (const Vector3f& p : joints_of(posed(side, limbs[side]))) {
+        inside = std::min(inside, static_cast<double>(std::hypot(p.x() / 0.21f, (p.z() + 0.01f) / 0.17f, std::max(p.y() + 0.14f, 0.0f) / 0.34f)));
+      }
+    }
+    at_least(name + ": มือไม่ทะลุลำตัว", inside, 0.93);
+    run(1, 4, false);
+    at_most(name + ": แขนหายจากภาพแล้วห้อยลง (เมตร)", (posed(kLeftSide, limbs[kLeftSide]).wrist - posed(kLeftSide, resting_arm(kLeftSide)).wrist).norm(), 0.01);
+    at_most(name + ": แขนยาวเท่าเดิมตลอด (เมตร)", stretch, 1e-4);
+    at_most(name + ": ออกตัวและหยุดไม่กระตุก (เมตรต่อภาพต่อภาพ)", jerk, 0.02);
+  }
 }
 
 // วาดตัวละครยกมือ แล้วให้ตัวจับมืออ่านจากภาพ
@@ -226,6 +310,105 @@ void test_seen(const fs::path& root, const std::string& output) {
       cv::imwrite(output + "/marked" + std::to_string(g) + ".png", marked);
     }
   }
+
+  BodyTracker bodies((root / "models/mediapipe/pose_landmarker_full.task").string());
+  for (std::size_t r = 0; r < kReaches.size(); ++r) {
+    ActorPose pose;
+    for (const Side side : {kLeftSide, kRightSide}) {
+      const Eigen::ArrayXf arm = measure_arm(seen_arm(kReaches[r], side), side);
+      pose.limbs[side] = reach(side, arm, arm.tail<3>().matrix());
+    }
+    const cv::Mat image = draw(pose, {0.85f, 0, 0, 0}, "reach" + std::to_string(r));
+    bodies.reset();
+    bodies.track(image);
+    const auto started = std::chrono::steady_clock::now();
+    std::optional<BodyObservation> body;
+    for (int i = 0; i < 20; ++i) body = bodies.track(image);
+    std::printf("จับแขนหนึ่งภาพ %.1f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() / 20);
+    const std::string name = kReaches[r].name;
+    at_least(name + ": เห็นคน", body.has_value(), 1);
+    if (!body) continue;
+    cv::Mat marked = image.clone();
+    for (const Side side : {kLeftSide, kRightSide}) {
+      const ArmObservation& arm = body->arms[side];
+      for (const cv::Point2f& p : arm.points) cv::circle(marked, p, 7, side == kLeftSide ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 128, 255), -1, cv::LINE_AA);
+      const ArmSkeleton wanted = posed(side, pose.limbs[side]);
+      // กล้องเดียวเห็นมุมในระนาบภาพชัดกว่าความลึก
+      const auto seen = [](const Vector3f& from, const Vector3f& to) { return Vector3f(to.x() - from.x(), from.y() - to.y(), from.z() - to.z()); };
+      const auto flat = [](const Vector3f& p) { return Vector3f(p.x(), p.y(), 0); };
+      for (const auto& [part, is, want] : {std::tuple{"ต้นแขน", seen(arm.shoulder, arm.elbow), Vector3f(wanted.elbow - wanted.shoulder)},
+                                          std::tuple{"ปลายแขน", seen(arm.elbow, arm.wrist), Vector3f(wanted.wrist - wanted.elbow)}}) {
+        at_most(name + ": อ่านทิศ" + part + "ในภาพ (องศา)", apart(flat(is), flat(want)), 20);
+        at_most(name + ": อ่านทิศ" + part + "รวมความลึก (องศา)", apart(is, want), 30);
+      }
+    }
+    if (!output.empty()) cv::imwrite(output + "/arm" + std::to_string(r) + ".png", marked);
+  }
+}
+
+// ผ้าเดรสต้องไม่มีรู ขอบเปิดมีได้เฉพาะข้อมือ ก้นกล่องที่กล้องไม่เห็น และเล็บซึ่งเป็นแผ่น
+void test_no_holes() {
+  std::size_t holes = 0;
+  for (const ModelPart& part : build_outfit(1).parts) {
+    if (part.surface == Surface::kNail) continue;
+    std::map<std::array<int, 3>, int> welded;
+    std::vector<int> corner;
+    for (Eigen::Index i = 0; i < part.positions.rows(); ++i) {
+      const Vector3f p = part.positions.row(i) * 1e5f;
+      corner.push_back(welded.try_emplace({static_cast<int>(std::lround(p.x())), static_cast<int>(std::lround(p.y())), static_cast<int>(std::lround(p.z()))}, static_cast<int>(i)).first->second);
+    }
+    std::map<std::pair<int, int>, int> edges;
+    for (std::size_t t = 0; t < part.triangles.size(); t += 3) {
+      const std::array<int, 3> c{corner[part.triangles[t]], corner[part.triangles[t + 1]], corner[part.triangles[t + 2]]};
+      if (c[0] == c[1] || c[1] == c[2] || c[2] == c[0]) continue;
+      for (std::size_t k = 0; k < 3; ++k) ++edges[std::minmax(c[k], c[(k + 1) % 3])];
+    }
+    std::size_t open = 0;
+    for (const auto& [edge, count] : edges) {
+      if (count != 1) continue;
+      const Vector3f p = part.positions.row(edge.first);
+      const bool wrist = std::abs(p.x()) > 0.495f && std::abs(p.x()) < 0.525f, bottom = std::abs(p.y() + 0.30f) < 0.01f;
+      open += !wrist && !bottom;
+      if (!wrist && !bottom && open < 4) std::printf("  ขอบเปิด %s (%.3f %.3f %.3f)\n", part.name.c_str(), p.x(), p.y(), p.z());
+    }
+    holes += open;
+  }
+  at_most("เดรส: ขอบเปิดที่ไม่ได้ตั้งใจ", static_cast<double>(holes), 0);
+}
+
+// ยกแขนแล้วเนื้อรอบข้อไหล่ต้องไม่หดเข้าหาข้อ
+void test_shoulder_volume() {
+  for (const Reach& reach : kReaches) {
+    LimbPose pose;
+    for (const Side side : {kLeftSide, kRightSide}) {
+      const Eigen::ArrayXf arm = measure_arm(seen_arm(reach, side), side);
+      pose[side] = ::reach(side, arm, arm.tail<3>().matrix());
+    }
+    const auto moved = limb_matrices(pose), resting = limb_matrices(resting_limbs());
+    const auto place = [](const auto& matrices, const ModelPart& part, Eigen::Index i) {
+      const Eigen::Vector4f p = part.positions.row(i).transpose().homogeneous();
+      Eigen::Matrix4f sum = Eigen::Matrix4f::Zero();
+      float left = 1;
+      for (int k = 0; k < 4; ++k) {
+        const float value = part.limbs(i, k), share = (value - std::floor(value)) / kLimbShare;
+        sum += share * matrices[static_cast<std::size_t>(value)];
+        left -= share;
+      }
+      return Vector3f((sum * p + left * p).head<3>());
+    };
+    const Vector3f joint = arm_skeleton(kLeftSide).shoulder;
+    std::vector<double> kept;
+    for (const ModelPart& part : build_outfit(1).parts) {
+      if (part.limbs.rows() == 0) continue;
+      for (Eigen::Index i = 0; i < part.positions.rows(); i += 7) {
+        const double before = (place(resting, part, i) - joint).norm();
+        if (before > 0.03 && before < 0.07) kept.push_back((place(moved, part, i) - joint).norm() / before);
+      }
+    }
+    std::sort(kept.begin(), kept.end());
+    at_least(std::string(reach.name) + ": จุดรอบไหล่ที่ตรวจ", static_cast<double>(kept.size()), 100);
+    if (!kept.empty()) at_least(std::string(reach.name) + ": เนื้อรอบไหล่ที่เหลือ", kept[kept.size() / 100], 0.7);
+  }
 }
 
 }  // namespace
@@ -236,6 +419,9 @@ int main(int argc, char** argv) try {
   test_round_trip();
   test_limits();
   test_following();
+  test_arm_following();
+  test_no_holes();
+  test_shoulder_volume();
   test_seen(argv[1], argc > 2 ? argv[2] : "");
   std::printf("ไม่ผ่านรวม %d ข้อ\n", failures);
   return failures == 0 ? 0 : 1;

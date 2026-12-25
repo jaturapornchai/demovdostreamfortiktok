@@ -64,6 +64,8 @@ class GpuTexture {
 class GpuProgram {
  public:
   GpuProgram(const char* vertex, const char* fragment);
+  // แบ่งสามเหลี่ยมให้เล็กลงบนการ์ดจอ
+  GpuProgram(const char* vertex, const char* control, const char* evaluation, const char* fragment);
   explicit GpuProgram(const char* compute);
   ~GpuProgram() { glDeleteProgram(id_); }
   GpuProgram(const GpuProgram&) = delete;

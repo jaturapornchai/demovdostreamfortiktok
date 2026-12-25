@@ -1,4 +1,4 @@
-# ดาวน์โหลดโมเดลและ LiteRT แบบล็อกรุ่น พร้อมตรวจ checksum
+# ดาวน์โหลดโมเดลและตัวรันโมเดลแบบล็อกรุ่น พร้อมตรวจ checksum
 # ใช้: cmake -P cmake/fetch_deps.cmake   (ไฟล์ที่ถูกต้องอยู่แล้วจะไม่โหลดซ้ำ)
 cmake_minimum_required(VERSION 3.23)
 get_filename_component(ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
@@ -39,6 +39,40 @@ fetch(https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landm
 fetch(https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
       models/mediapipe/hand_landmarker.task
       SHA256=fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1)
+fetch(https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task
+      models/mediapipe/pose_landmarker_full.task
+      SHA256=5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1)
+
+# LivePortrait แปลงเป็น ONNX (MIT)
+set(LIVEPORTRAIT "https://huggingface.co/irhamtri/liveportrait-onnx/resolve/4f87a3fe97fb373993ba769cacefd7ec37e29b5a")
+fetch(${LIVEPORTRAIT}/appearance-feature-extractor.onnx models/liveportrait/appearance-feature-extractor.onnx
+      SHA256=d070afccca7f528ffb0ef5052b21588b42225a996661833f7bdede562d1ab921)
+fetch(${LIVEPORTRAIT}/motion-extractor-fp16.onnx models/liveportrait/motion-extractor-fp16.onnx
+      SHA256=d7bbf8e35a5f783c92d0dedf2ba230e7b49b057c6ec0fdcf14f808b370527588)
+fetch(${LIVEPORTRAIT}/warping-spade-4d-mixed.onnx models/liveportrait/warping-spade-4d-mixed.onnx
+      SHA256=a957bc30be939063e0cb65560a6f7e2a24e61696918e9c5100eb778440c0ccfb)
+fetch(${LIVEPORTRAIT}/stitching.onnx models/liveportrait/stitching.onnx
+      SHA256=8e33658425e3f1014dc35b28f60ca7459189e8f78f20540262a2fe5ac1dc6ec7)
+fetch(${LIVEPORTRAIT}/stitching-eye.onnx models/liveportrait/stitching-eye.onnx
+      SHA256=b9a2086c4d757c9be71b9b290d020678406da6a33c6247252c4bb0aeeff48afc)
+
+# Ditto แปลงเสียงพูดเป็นท่าหัวและปาก (Apache-2.0)
+set(DITTO "https://huggingface.co/digital-avatar/ditto-talkinghead/resolve/e4a2f60328ee7c32af585ac4b3cce299e4c8e254")
+fetch(${DITTO}/ditto_onnx/lmdm_v0.4_hubert.onnx models/ditto/lmdm.onnx
+      SHA256=ea6664518746a1c2e13db496ffe97216da715742be83e069a02cc86873c6dcfc)
+fetch(${DITTO}/ditto_pytorch/aux_models/hubert_streaming_fix_kv.onnx models/ditto/hubert_stream.onnx
+      SHA256=04cd6c7c388aaf99cdea8d4599cefede9930e60d6051abd5a33c791aeb931697)
+
+# ตัวรันโมเดล ONNX: ONNX Runtime กับ DirectML ของ Microsoft และปลั๊กอิน TensorRT สำหรับการ์ด RTX ของ NVIDIA
+fetch(https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.24.4/microsoft.ml.onnxruntime.directml.1.24.4.nupkg
+      third_party/onnxruntime/ort.zip
+      SHA256=57e9f11b73437bef7a309496135d4c1f96b1a8e9ddba60013fa27bfc1d788681)
+fetch(https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg
+      third_party/directml/dml.zip
+      SHA256=4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9)
+fetch(https://github.com/NVIDIA/TensorRT-RTX-EP-ABI/releases/download/v0.5.1/TensorRT-RTX-EP-ABI-v0.5.1-cu13.zip
+      third_party/tensorrt_rtx/trt.zip
+      SHA256=49f54ecaf29b97b2af942cb3e75c7cc72eb565b558fb608a999b0a607a52b25d)
 
 # รูปทดสอบ: ใบหน้าสังเคราะห์ของ Google (ไม่ใช่คนจริง)
 set(SAMPLES "https://raw.githubusercontent.com/google/GNM/69a73d4e70c0daacdb2af9e71cc8e52260868781/gnm/prediction/fitter/sample_data")
@@ -51,5 +85,8 @@ fetch(${SAMPLES}/single_image/image_03.jpg tests/data/face_03.jpg
 
 file(ARCHIVE_EXTRACT INPUT "${ROOT}/third_party/litert/litert_cc_sdk.zip"
      DESTINATION "${ROOT}/third_party/litert")
+file(ARCHIVE_EXTRACT INPUT "${ROOT}/third_party/onnxruntime/ort.zip" DESTINATION "${ROOT}/third_party/onnxruntime")
+file(ARCHIVE_EXTRACT INPUT "${ROOT}/third_party/directml/dml.zip" DESTINATION "${ROOT}/third_party/directml")
+file(ARCHIVE_EXTRACT INPUT "${ROOT}/third_party/tensorrt_rtx/trt.zip" DESTINATION "${ROOT}/third_party/tensorrt_rtx")
 file(COPY "${ROOT}/third_party/litert/windows_x86_64/libLiteRt.dll"
      DESTINATION "${ROOT}/third_party/litert/litert_cc_sdk")

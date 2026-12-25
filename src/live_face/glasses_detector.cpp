@@ -37,14 +37,23 @@ std::optional<float> glasses_evidence(const cv::Mat& bgr, const FaceObservation&
   const auto at = [&face](std::size_t i) { return cv::Point2f(face.points[i].x, face.points[i].y); };
   const cv::Point2f from[] = {at(33), at(263), at(2)};  // หางตาสองข้างและใต้จมูก
   const cv::Point2f to[] = {{56, 40}, {200, 40}, {128, 126}};
-  cv::Mat gray;
-  cv::warpAffine(bgr, gray, cv::getAffineTransform(from, to), kPatch, cv::INTER_AREA, cv::BORDER_REPLICATE);
-  cv::cvtColor(gray, gray, cv::COLOR_BGR2GRAY);
-  gray.convertTo(gray, CV_32F);
-  // สะพานแว่นพาดสันจมูก และขอบล่างใต้ตาทั้งสองข้าง
-  const float bridge = line_contrast(gray, {121, 135}, {18, 50});
-  const float under = std::min(line_contrast(gray, {70, 94}, {60, 92}), line_contrast(gray, {162, 186}, {60, 92}));
-  return bridge + 0.5f * under;
+  cv::Mat patch;
+  cv::warpAffine(bgr, patch, cv::getAffineTransform(from, to), kPatch, cv::INTER_AREA, cv::BORDER_REPLICATE);
+  patch.convertTo(patch, CV_32F);  // ผลรวมสามสีเกิน 255 ได้
+  cv::Mat gray, green, sum;
+  cv::cvtColor(patch, gray, cv::COLOR_BGR2GRAY);
+  // กรอบบางสีสว่างเท่าผิวพอดี จึงดูสัดส่วนสีเขียวด้วย ค่านี้ไม่เปลี่ยนตามเงาและริ้วรอย (หน้าจริงไม่ใส่แว่นได้ไม่เกิน 0.02)
+  cv::extractChannel(patch, green, 1);
+  cv::transform(patch, sum, cv::Matx13f(1, 1, 1));
+  const cv::Mat hue = 255 * green / (sum + 12);
+  float evidence = 0;
+  for (const cv::Mat& image : {gray, hue}) {
+    // สะพานแว่นพาดสันจมูก และขอบล่างใต้ตาทั้งสองข้าง
+    const float bridge = line_contrast(image, {121, 135}, {18, 50});
+    const float under = std::min(line_contrast(image, {70, 94}, {60, 92}), line_contrast(image, {162, 186}, {60, 92}));
+    evidence = std::max(evidence, bridge + 0.5f * under);
+  }
+  return evidence;
 }
 
 void GlassesDetector::observe(std::optional<float> evidence, double seconds) {

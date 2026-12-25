@@ -1,0 +1,582 @@
+:root {
+  --red: #fe2c55;
+  --orange: #ffa61f;
+  --ink: #17171c;
+  --soft: rgb(255 255 255 / 0.78);
+  --glass: rgb(0 0 0 / 0.34);
+  --thin: rgb(0 0 0 / 0.22);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  display: grid;
+  place-items: center;
+  height: 100dvh;
+  overflow: hidden;
+  background: #0b0b0d;
+  color: #fff;
+  font-family: 'Leelawadee UI', 'Noto Sans Thai', system-ui, sans-serif;
+}
+
+button,
+input {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: calc(4 * var(--u)) solid #fff;
+  outline-offset: calc(2 * var(--u));
+}
+
+/* จอแนวตั้ง 9:16 ทุกขนาดข้างในเป็นหน่วยของหน้า 1080 x 1920 */
+.stage {
+  --u: calc(100cqw / 1080);
+  position: relative;
+  container-type: size;
+  width: min(100vw, 100dvh * 9 / 16);
+  height: min(100dvh, 100vw * 20 / 9); /* จอมือถือสูงกว่า 9:16 ให้ภาพเต็มจอ */
+  overflow: hidden;
+  background: url('/live/host') center / cover;
+}
+
+.host,
+.shade {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.shade {
+  background:
+    linear-gradient(rgb(0 0 0 / 0.42), transparent) top / 100% 16% no-repeat,
+    linear-gradient(transparent, rgb(0 0 0 / 0.62)) bottom / 100% 45% no-repeat;
+}
+
+.icon {
+  font-family: 'Segoe Fluent Icons', 'Segoe MDL2 Assets';
+  font-weight: 400;
+  line-height: 1;
+}
+
+/* ---------- แถวบน ---------- */
+
+.top {
+  position: absolute;
+  inset: calc(44 * var(--u)) calc(28 * var(--u)) auto;
+  display: grid;
+  gap: calc(16 * var(--u));
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+}
+
+.shop {
+  display: flex;
+  align-items: center;
+  gap: calc(14 * var(--u));
+  height: calc(92 * var(--u));
+  padding: calc(8 * var(--u)) calc(16 * var(--u)) calc(8 * var(--u)) calc(8 * var(--u));
+  border-radius: calc(46 * var(--u));
+  background: var(--glass);
+}
+
+.avatar {
+  width: calc(76 * var(--u));
+  height: calc(76 * var(--u));
+  border-radius: 50%;
+  background: url('/live/host') 50% 17% / 167%;
+}
+
+.names {
+  display: grid;
+  max-width: calc(420 * var(--u));
+}
+
+.names h1 {
+  overflow: hidden;
+  font-size: calc(32 * var(--u));
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.likes {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  color: var(--soft);
+  font-size: calc(24 * var(--u));
+  line-height: 1.2;
+}
+
+.likes .icon {
+  font-size: calc(20 * var(--u));
+}
+
+.follow {
+  height: calc(60 * var(--u));
+  padding: 0 calc(24 * var(--u));
+  border-radius: calc(30 * var(--u));
+  background: var(--red);
+  font-size: calc(26 * var(--u));
+  font-weight: 700;
+}
+
+.follow.done {
+  background: rgb(255 255 255 / 0.24);
+}
+
+.watching {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  height: calc(64 * var(--u));
+  margin-left: auto;
+  padding: 0 calc(22 * var(--u));
+  border-radius: calc(32 * var(--u));
+  background: var(--glass);
+  font-size: calc(30 * var(--u));
+  font-weight: 700;
+}
+
+.watching .icon {
+  font-size: calc(28 * var(--u));
+}
+
+.close {
+  width: calc(80 * var(--u));
+  height: calc(80 * var(--u));
+  font-size: calc(34 * var(--u));
+}
+
+.tags {
+  color: var(--soft);
+  font-size: calc(22 * var(--u));
+}
+
+.tags > * {
+  height: calc(42 * var(--u));
+  padding: 0 calc(16 * var(--u));
+  border-radius: calc(10 * var(--u));
+  background: var(--thin);
+  line-height: calc(42 * var(--u));
+}
+
+.last {
+  margin-left: auto;
+}
+
+.notice {
+  position: absolute;
+  top: calc(270 * var(--u));
+  left: 50%;
+  width: max-content;
+  max-width: calc(956 * var(--u));
+  padding: calc(10 * var(--u)) calc(28 * var(--u));
+  border-radius: calc(24 * var(--u));
+  background: rgb(0 0 0 / 0.62);
+  font-size: calc(28 * var(--u));
+  line-height: 1.5;
+  translate: -50%;
+}
+
+.caption {
+  position: absolute;
+  inset: auto calc(60 * var(--u)) calc(790 * var(--u));
+  font-size: calc(40 * var(--u));
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: center;
+  text-shadow: 0 calc(2 * var(--u)) calc(4 * var(--u)) rgb(0 0 0 / 0.7);
+}
+
+/* ---------- แชท ---------- */
+
+.chats {
+  position: absolute;
+  bottom: calc(186 * var(--u));
+  left: calc(28 * var(--u));
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: calc(10 * var(--u));
+  width: calc(700 * var(--u));
+  height: calc(564 * var(--u));
+  overflow: hidden;
+  list-style: none;
+  mask: linear-gradient(transparent, #000 12%);
+}
+
+.chats li {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-start;
+  gap: calc(12 * var(--u));
+  width: fit-content;
+  padding: calc(6 * var(--u)) calc(16 * var(--u)) calc(6 * var(--u)) calc(12 * var(--u));
+  border-radius: calc(22 * var(--u));
+  text-shadow: calc(1.5 * var(--u)) calc(2 * var(--u)) calc(2 * var(--u)) rgb(0 0 0 / 0.55);
+  animation: arrive 0.25s ease-out;
+}
+
+.chats .answering {
+  background: rgb(254 44 85 / 0.34);
+}
+
+.face {
+  flex-shrink: 0;
+  width: calc(56 * var(--u));
+  height: calc(56 * var(--u));
+  margin-top: calc(6 * var(--u));
+  border-radius: 50%;
+  font-size: calc(28 * var(--u));
+  font-weight: 700;
+  line-height: calc(56 * var(--u));
+  text-align: center;
+  text-shadow: none;
+}
+
+.chats b {
+  color: #ccdef2;
+  font-size: calc(25 * var(--u));
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.chats .mine {
+  color: #ffd46b;
+}
+
+.chats p {
+  font-size: calc(32 * var(--u));
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- สินค้า ---------- */
+
+.card {
+  position: absolute;
+  right: calc(28 * var(--u));
+  bottom: calc(194 * var(--u));
+  display: grid;
+  width: calc(268 * var(--u));
+  padding: calc(10 * var(--u));
+  border-radius: calc(24 * var(--u));
+  background: #fff;
+  color: var(--ink);
+}
+
+.picture {
+  position: relative;
+  aspect-ratio: 1;
+}
+
+.picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: calc(18 * var(--u));
+  object-fit: cover;
+}
+
+.number {
+  position: absolute;
+  top: calc(8 * var(--u));
+  left: calc(8 * var(--u));
+  width: calc(46 * var(--u));
+  border-radius: calc(12 * var(--u));
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  font-size: calc(28 * var(--u));
+  font-weight: 700;
+  line-height: calc(46 * var(--u));
+}
+
+.card h2 {
+  overflow: hidden;
+  padding: calc(8 * var(--u)) calc(8 * var(--u)) 0;
+  font-size: calc(26 * var(--u));
+  font-weight: 600;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.price {
+  color: var(--red);
+  font-size: calc(48 * var(--u));
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.card .price {
+  padding: 0 calc(8 * var(--u));
+}
+
+.buy {
+  height: calc(60 * var(--u));
+  border-radius: calc(14 * var(--u));
+  background: var(--red);
+  color: #fff;
+  font-size: calc(28 * var(--u));
+  font-weight: 700;
+}
+
+.veil {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  background: rgb(0 0 0 / 0.4);
+}
+
+.basket {
+  width: 100%;
+  max-height: 70%;
+  padding: calc(24 * var(--u)) calc(40 * var(--u)) calc(40 * var(--u));
+  border-radius: calc(40 * var(--u)) calc(40 * var(--u)) 0 0;
+  background: #fff;
+  color: var(--ink);
+  overflow-y: auto;
+  animation: arrive 0.2s ease-out;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: calc(76 * var(--u));
+}
+
+.heading h2 {
+  font-size: calc(36 * var(--u));
+}
+
+.heading button {
+  padding: calc(8 * var(--u)) calc(20 * var(--u));
+  color: #6b6b75;
+  font-size: calc(30 * var(--u));
+}
+
+.basket :focus-visible {
+  outline-color: var(--ink);
+}
+
+.basket ul {
+  display: grid;
+  gap: calc(26 * var(--u));
+  list-style: none;
+}
+
+.basket li {
+  display: flex;
+  gap: calc(26 * var(--u));
+}
+
+.basket .picture {
+  flex-shrink: 0;
+  width: calc(190 * var(--u));
+}
+
+.basket li > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.basket h3 {
+  font-size: calc(32 * var(--u));
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.basket .row {
+  justify-content: space-between;
+}
+
+.basket .buy {
+  width: calc(208 * var(--u));
+  height: calc(72 * var(--u));
+}
+
+/* ---------- แถวล่าง ---------- */
+
+.composer {
+  position: absolute;
+  inset: auto calc(28 * var(--u)) calc(56 * var(--u));
+  display: flex;
+  align-items: center;
+  gap: calc(20 * var(--u));
+}
+
+.composer input {
+  flex: 1;
+  min-width: 0;
+  height: calc(96 * var(--u));
+  padding: 0 calc(36 * var(--u));
+  border: calc(2 * var(--u)) solid rgb(255 255 255 / 0.22);
+  border-radius: calc(48 * var(--u));
+  background: var(--glass);
+  font-size: calc(34 * var(--u));
+}
+
+.composer input::placeholder {
+  color: var(--soft);
+}
+
+.round {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: calc(96 * var(--u));
+  height: calc(96 * var(--u));
+  border-radius: 50%;
+  background: var(--glass);
+  font-size: calc(40 * var(--u));
+}
+
+.cart {
+  background: var(--orange);
+  font-size: calc(46 * var(--u));
+}
+
+.send.ready {
+  background: var(--red);
+}
+
+.heart {
+  margin-left: calc(20 * var(--u));
+  color: var(--red);
+  font-size: calc(48 * var(--u));
+}
+
+.floating {
+  position: absolute;
+  right: calc(76 * var(--u));
+  bottom: calc(140 * var(--u));
+  font-size: calc(var(--size) * var(--u));
+  line-height: 0;
+  pointer-events: none;
+  translate: 50%;
+  animation: rise 2.6s ease-out forwards;
+}
+
+.floating .icon {
+  display: block;
+  animation: swing 0.9s ease-in-out infinite alternate;
+}
+
+/* ---------- ก่อนเข้าและหลังจบ ---------- */
+
+.cover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(24 * var(--u));
+  width: 100%;
+  background: rgb(0 0 0 / 0.35);
+  backdrop-filter: blur(calc(18 * var(--u)));
+  font-size: calc(32 * var(--u));
+}
+
+.cover strong,
+.go,
+.again {
+  padding: calc(24 * var(--u)) calc(56 * var(--u));
+  font-size: calc(46 * var(--u));
+  line-height: 1.4;
+}
+
+.cover input {
+  width: calc(620 * var(--u));
+  height: calc(104 * var(--u));
+  padding: 0 calc(36 * var(--u));
+  border: calc(2 * var(--u)) solid rgb(255 255 255 / 0.4);
+  border-radius: calc(52 * var(--u));
+  background: var(--glass);
+  font-size: calc(36 * var(--u));
+  text-align: center;
+}
+
+.cover input::placeholder {
+  color: var(--soft);
+}
+
+.go,
+.again {
+  border-radius: calc(60 * var(--u));
+  background: var(--red);
+  font-weight: 700;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(calc(30 * var(--u)));
+  }
+}
+
+@keyframes rise {
+  from {
+    transform: scale(0.3);
+  }
+  8% {
+    transform: scale(1);
+  }
+  60% {
+    opacity: 0.9;
+  }
+  to {
+    opacity: 0;
+    transform: translate(calc(var(--drift) * var(--u)), calc(-760 * var(--u)));
+  }
+}
+
+@keyframes swing {
+  from {
+    transform: translateX(calc(var(--swing) * -22 * var(--u)));
+  }
+  to {
+    transform: translateX(calc(var(--swing) * 22 * var(--u)));
+  }
+}
+
+/* ตัวอักษรเล็กกว่านี้ iPhone จะซูมหน้าเข้าไปเองตอนแตะช่องพิมพ์ */
+@media (pointer: coarse) {
+  .composer input,
+  .cover input {
+    font-size: max(16px, 34 * var(--u));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chats li,
+  .basket,
+  .floating .icon {
+    animation: none;
+  }
+}

@@ -147,6 +147,10 @@ cv::Mat GpuTexture::read(int type, int level) const {
 GpuProgram::GpuProgram(const char* vertex, const char* fragment)
     : id_(link({compile(GL_VERTEX_SHADER, vertex), compile(GL_FRAGMENT_SHADER, fragment)})) {}
 
+GpuProgram::GpuProgram(const char* vertex, const char* control, const char* evaluation, const char* fragment)
+    : id_(link({compile(GL_VERTEX_SHADER, vertex), compile(GL_TESS_CONTROL_SHADER, control),
+                compile(GL_TESS_EVALUATION_SHADER, evaluation), compile(GL_FRAGMENT_SHADER, fragment)})) {}
+
 GpuProgram::GpuProgram(const char* compute) : id_(link({compile(GL_COMPUTE_SHADER, compute)})) {}
 
 GpuMesh::GpuMesh(const std::vector<float>& data, const std::vector<int>& sizes, const std::uint32_t* triangles,

@@ -1,4 +1,4 @@
-﻿# ดาวน์โหลดไฟล์ที่ขาด, build และรันทดสอบ
+﻿# ดาวน์โหลดไฟล์ที่ขาด, build โปรแกรมกับหน้าเว็บ และรันทดสอบ
 # ใช้: .\build.ps1
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -7,6 +7,7 @@ $root = $PSScriptRoot
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vs = & $vswhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -latest -property installationPath
 if (-not $vs) { throw 'ไม่พบ Visual Studio Build Tools (C++)' }
+if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { throw 'ไม่พบ Node.js (https://nodejs.org)' }
 
 # เข้า developer shell แบบ x64 เพื่อให้มี cl, cmake และ ninja
 Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
@@ -32,6 +33,9 @@ try {
     Invoke-Step 'ดาวน์โหลดโมเดล' { cmake -P cmake/fetch_deps.cmake }
     Invoke-Step 'configure' { cmake --preset release }
     Invoke-Step 'build' { cmake --build --preset release }
+    $env:NEXT_TELEMETRY_DISABLED = 1
+    Invoke-Step 'ลงแพ็กเกจของหน้าเว็บ' { npm ci --prefix web --no-fund --no-audit }
+    Invoke-Step 'สร้างหน้าเว็บ' { npm run build --prefix web }
     Invoke-Step 'ทดสอบ' { ctest --preset release }
 } finally {
     Pop-Location

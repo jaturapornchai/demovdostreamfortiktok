@@ -1,0 +1,170 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { type News, type Shop, Kind, loadShop, openStream, order, say } from '@/lib/feed';
+import { Player } from '@/lib/player';
+import { Chats } from './Chats';
+import { Composer } from './Composer';
+import { Entrance } from './Entrance';
+import { FloatingHearts, type Heart, newHeart } from './FloatingHearts';
+import { Basket, ProductCard } from './Products';
+import { TopBar } from './TopBar';
+
+const QUIET: News = { ready: false, notice: 'กำลังต่อไลฟ์…', watching: 1, hearts: 0, crowd: true, product: 1, answering: 0, caption: '', chats: [] };
+const TOAST = 2500; // มิลลิวินาที
+const HEARTS_SHOWN = 24;
+const DELAY = { here: 0.1, away: 0.5 }; // วินาที อินเทอร์เน็ตส่งช้าเร็วไม่เท่ากัน จึงเผื่อไว้มากกว่า
+
+export function Live() {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const player = useRef<Player | null>(null);
+  const leave = useRef<(() => void) | null>(null);
+  const [owner, setOwner] = useState(true); // เปิดจากเครื่องที่รันไลฟ์ โปรแกรมเป็นผู้บังคับสิทธิ์จริง
+  const [name, setName] = useState('');
+  const [shop, setShop] = useState<Shop | null>(null);
+  const [news, setNews] = useState(QUIET);
+  const [ended, setEnded] = useState('');
+  const [entered, setEntered] = useState(false);
+  const [following, setFollowing] = useState(false);
+  const [captions, setCaptions] = useState(false);
+  const [basket, setBasket] = useState(false);
+  const [picked, setPicked] = useState({ product: 0, during: 0 }); // เลือกเองจากตะกร้า จนกว่าพิธีกรจะพูดถึงชิ้นอื่น
+  const [toast, setToast] = useState('');
+  const [hearts, setHearts] = useState<Heart[]>([]);
+  const [given, setGiven] = useState(0);
+
+  const float = useCallback((count: number) => {
+    setHearts((old) => [...old, ...Array.from({ length: count }, newHeart)].slice(-HEARTS_SHOWN));
+  }, []);
+
+  useEffect(() => {
+    const here = location.hostname === 'localhost';
+    setOwner(here);
+    if (!Player.supported()) return setEnded('เบราว์เซอร์นี้เล่นไลฟ์ไม่ได้ ลองใช้ Chrome, Edge หรือ Safari รุ่นใหม่');
+    const leaving = new AbortController();
+    const playing = new Player(canvas.current!, here ? DELAY.here : DELAY.away);
+    player.current = playing;
+    leave.current = () => {
+      leaving.abort();
+      playing.close();
+    };
+    watch(playing, leaving.signal, setShop, setNews)
+      .then(() => setEnded('ไลฟ์จบแล้ว'))
+      .catch((error: Error) => leaving.signal.aborted || setEnded(error instanceof TypeError ? 'ไลฟ์จบแล้ว' : error.message));
+    return leave.current;
+  }, []);
+
+  const crowdHearts = useRef(-1);
+  useEffect(() => {
+    if (news === QUIET) return;
+    if (crowdHearts.current >= 0 && news.hearts > crowdHearts.current) float(news.hearts - crowdHearts.current);
+    crowdHearts.current = news.hearts;
+  }, [news, float]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(''), TOAST);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const send = useCallback(async (sending: Promise<void>) => {
+    try {
+      await sending;
+      return true;
+    } catch (error) {
+      setToast(error instanceof TypeError ? 'ส่งไม่ได้ ลองอีกครั้ง' : (error as Error).message);
+      return false;
+    }
+  }, []);
+
+  async function enter(as: string) {
+    setName(as);
+    await player.current?.unmute();
+    if (await send(order('enter'))) setEntered(true);
+  }
+
+  // เจ้าของปิดไลฟ์ให้ทุกคน คนดูทั่วไปออกเฉพาะตัวเอง
+  function close() {
+    if (owner) return void send(order('close'));
+    leave.current?.();
+    setEnded('ออกจากไลฟ์แล้ว');
+  }
+
+  const buy = () => setToast('โหมดทดลอง ยังสั่งซื้อจริงไม่ได้');
+  const number = picked.during === news.product && picked.product > 0 ? picked.product : news.product;
+  const product = shop?.products[number - 1];
+  const notice = toast || news.notice;
+
+  return (
+    <main className="stage">
+      <canvas ref={canvas} className="host" width={1080} height={1920} role="img" aria-label="ภาพพิธีกร" />
+      <div className="shade" />
+      {shop && (
+        <TopBar
+          shop={shop}
+          watching={news.watching}
+          hearts={news.hearts + given}
+          following={following}
+          owner={owner}
+          crowd={news.crowd}
+          captions={captions}
+          onFollow={() => setFollowing(!following)}
+          onCrowd={() => send(order('crowd', news.crowd ? '0' : '1'))}
+          onCaptions={() => setCaptions(!captions)}
+          onClose={close}
+        />
+      )}
+      {notice && (
+        <p className="notice" role="status">
+          {notice}
+        </p>
+      )}
+      {captions && news.caption && <p className="caption">{news.caption}</p>}
+      <Chats chats={news.chats} answering={news.answering} />
+      {product && <ProductCard number={number} product={product} onOpen={() => setBasket(true)} onBuy={buy} />}
+      <FloatingHearts hearts={hearts} onDone={(id) => setHearts((old) => old.filter((heart) => heart.id !== id))} />
+      <Composer
+        active={entered}
+        onBasket={() => setBasket(true)}
+        onSend={(text) => send(say(name, text))}
+        onHeart={() => {
+          setGiven(given + 1);
+          float(1);
+        }}
+      />
+      {basket && shop && (
+        <Basket
+          products={shop.products}
+          onPick={(chosen) => {
+            setPicked({ product: chosen, during: news.product });
+            setBasket(false);
+          }}
+          onBuy={buy}
+          onClose={() => setBasket(false)}
+        />
+      )}
+      {!entered && !ended && <Entrance named={!owner} onEnter={enter} />}
+      {ended && (
+        <div className="cover" role="alert">
+          <strong>{ended}</strong>
+          <button className="again" onClick={() => location.reload()}>
+            เข้าดูอีกครั้ง
+          </button>
+        </div>
+      )}
+    </main>
+  );
+}
+
+// รับทุกอย่างของไลฟ์จนสายหลุดหรือไลฟ์จบ
+async function watch(player: Player, signal: AbortSignal, onShop: (shop: Shop) => void, onNews: (news: News) => void): Promise<void> {
+  const [shop, stream] = await Promise.all([loadShop(), openStream(signal)]);
+  onShop(shop);
+  const text = new TextDecoder();
+  for await (const packet of stream) {
+    player.arrived(packet);
+    if (packet.kind === Kind.Picture || packet.kind === Kind.KeyPicture) player.picture(packet);
+    if (packet.kind === Kind.Sound) player.sound(packet);
+    if (packet.kind === Kind.News) onNews(JSON.parse(text.decode(packet.bytes)));
+  }
+}

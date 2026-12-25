@@ -11,3 +11,14 @@
 /build/
 .claude/settings.local.json
 .env*
+!.env.example
+
+# วิดีโอพิธีกร สร้างใหม่ได้ด้วย tools/h3
+/shop/film/
+
+# หน้าเว็บของไลฟ์ ลงแพ็กเกจและสร้างใหม่ได้ด้วย build.ps1
+/web/node_modules/
+/web/.next/
+/web/out/
+/web/next-env.d.ts
+/web/*.tsbuildinfo

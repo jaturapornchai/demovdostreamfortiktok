@@ -23,9 +23,15 @@ class GpuModel {
     // หนังศีรษะที่เจาะเป็นไรผม ไม่ใช่เส้นผม
     bool hairline() const { return surface == Surface::kHair && bundle == 0; }
 
+    // ผิวหน้า ซึ่งแบ่งย่อยให้โค้งเรียบตอนวาด
+    bool curved() const { return moving_vertices > 0 && (relief || surface == Surface::kBaked); }
+
     GLuint vertices = 0, triangles = 0;  // buffer
     GLuint offsets = 0;                  // ระยะขยับตามสีหน้า 0 เมื่อไม่มี
     GLsizei index_count = 0;
+    // โครงหยาบของชิ้นที่ละเอียดมาก ใช้จุดชุดเดียวกัน สำหรับเงาและมองไกล 0 เมื่อไม่มี
+    GLuint coarse = 0;
+    GLsizei coarse_count = 0;
     int moving_vertices = 0;  // จำนวนจุดที่ขยับตามสีหน้า
     int bundle = 0;
     GpuTexture texture;
@@ -38,7 +44,7 @@ class GpuModel {
 
   // vertex array สำหรับทุกชิ้น เป็นของ context ที่เรียก
   static GLuint make_array();
-  static void use(const Piece& piece, GLuint array);
+  static void use(const Piece& piece, GLuint array, bool coarse);
 
   const std::vector<std::unique_ptr<Piece>>& pieces() const { return pieces_; }
   // ความสูงกลางกระหม่อมและบนบ่า ให้นกเกาะ

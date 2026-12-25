@@ -7,6 +7,7 @@
 #include <numeric>
 #include <opencv2/imgproc.hpp>
 #include <stdexcept>
+#include <utility>
 
 #include "build_head/render.h"
 #include "live_face/noise.h"
@@ -26,17 +27,19 @@ struct HairStyle {
   float width;    // ครึ่งความกว้างของช่อ
   int strands;    // เส้นต่อช่อ
   int rows;       // ช่วงต่อเส้น
-  float thickness = 0.00024f;  // ครึ่งความกว้างของเส้น
 };
 
+// ครึ่งความกว้างของเส้น หนากว่าผมจริงราวสองเท่า เล็กกว่านี้หลุดระหว่างพิกเซล
+constexpr float kThickness = 0.00011f, kShortThickness = 0.00008f;
+
 constexpr std::array<HairStyle, 8> kStyles = {{
-    {L"สั้นตั้ง", Cut::kSpiky, 0.0062f, 0.0052f, 34, 7},
-    {L"บ๊อบ", Cut::kBob, 0.0064f, 0.0066f, 30, 13},
-    {L"ยาวลอน", Cut::kLong, 0.0064f, 0.0066f, 30, 16},
-    {L"หางม้า", Cut::kPonytail, 0.0070f, 0.0070f, 34, 13},
-    {L"โมฮอว์ก", Cut::kMohawk, 0.0052f, 0.0070f, 60, 8},
-    {L"เกรียนเถิก", Cut::kBuzz, 0, 0, 0, 3, 0.00013f},
-    {L"หน้าม้าฟู", Cut::kMessy, 0.0066f, 0.0060f, 36, 10},
+    {L"สั้นตั้ง", Cut::kSpiky, 0.0046f, 0.0046f, 64, 8},
+    {L"บ๊อบ", Cut::kBob, 0.0064f, 0.0066f, 100, 14},
+    {L"ยาวลอน", Cut::kLong, 0.0064f, 0.0066f, 100, 18},
+    {L"หางม้า", Cut::kPonytail, 0.0070f, 0.0070f, 110, 14},
+    {L"โมฮอว์ก", Cut::kMohawk, 0.0052f, 0.0070f, 200, 9},
+    {L"เกรียนเถิก", Cut::kBuzz, 0, 0, 0, 0},
+    {L"หน้าม้าฟู", Cut::kMessy, 0.0066f, 0.0060f, 120, 11},
     {L"ไม่มีผม", Cut::kNone, 0, 0, 0, 0},
 }};
 
@@ -45,11 +48,14 @@ const Vector3f kTie(0, 0.352f, -0.082f);           // จุดรัดหา�
 
 // สูงกว่าแนวไรผมเท่าไร ติดลบคือผิวที่ไม่มีผม
 float above_hairline(const Vector3f& p, Cut cut) {
-  constexpr std::array<std::array<float, 2>, 8> kLine = {{{-0.10f, 0.222f}, {-0.05f, 0.232f}, {-0.015f, 0.262f}, {0.0f, 0.312f},
-                                                           {0.040f, 0.312f}, {0.062f, 0.327f}, {0.090f, 0.353f}, {0.125f, 0.366f}}};
-  constexpr std::array<std::array<float, 2>, 8> kReceded = {{{-0.10f, 0.222f}, {-0.05f, 0.232f}, {-0.015f, 0.262f}, {0.0f, 0.312f},
-                                                              {0.040f, 0.312f}, {0.060f, 0.338f}, {0.078f, 0.374f}, {0.110f, 0.392f}}};
-  const auto& line = cut == Cut::kBuzz ? kReceded : kLine;
+  constexpr std::array<std::array<float, 2>, 11> kLine = {{{-0.10f, 0.222f}, {-0.05f, 0.232f}, {-0.015f, 0.262f}, {0.0f, 0.297f}, {0.032f, 0.297f},
+                                                            {0.037f, 0.278f}, {0.050f, 0.278f}, {0.060f, 0.314f}, {0.069f, 0.334f}, {0.090f, 0.353f}, {0.125f, 0.366f}}};
+  constexpr std::array<std::array<float, 2>, 11> kReceded = {{{-0.10f, 0.222f}, {-0.05f, 0.232f}, {-0.015f, 0.262f}, {0.0f, 0.297f}, {0.032f, 0.297f},
+                                                               {0.037f, 0.278f}, {0.050f, 0.278f}, {0.058f, 0.316f}, {0.064f, 0.344f}, {0.078f, 0.374f}, {0.110f, 0.392f}}};
+  // ผมที่รวบไปข้างหลังไม่มีจอนห้อยหน้าหู
+  constexpr std::array<std::array<float, 2>, 11> kSwept = {{{-0.10f, 0.222f}, {-0.05f, 0.232f}, {-0.015f, 0.262f}, {0.0f, 0.297f}, {0.032f, 0.302f},
+                                                             {0.037f, 0.303f}, {0.050f, 0.308f}, {0.060f, 0.319f}, {0.069f, 0.334f}, {0.090f, 0.353f}, {0.125f, 0.366f}}};
+  const auto& line = cut == Cut::kBuzz ? kReceded : cut == Cut::kPonytail ? kSwept : kLine;
   if (p.z() <= line.front()[0]) return p.y() - line.front()[1];
   for (std::size_t i = 1; i < line.size(); ++i) {
     if (p.z() > line[i][0]) continue;
@@ -59,7 +65,7 @@ float above_hairline(const Vector3f& p, Cut cut) {
   return p.y() - line.back()[1];
 }
 
-bool on_ear_tip(const Vector3f& p) { return std::abs(p.x()) > 0.084f && p.y() > 0.29f; }
+bool on_ear_tip(const Vector3f& p) { return std::abs(p.x()) > 0.081f && p.y() > 0.28f; }
 
 class Barber {
  public:
@@ -78,12 +84,7 @@ class Barber {
   std::vector<ModelPart> work() {
     std::vector<ModelPart> parts;
     parts.push_back(cap());
-    if (style_.cut == Cut::kBuzz) {
-      add_buzz();
-      parts.push_back(finish());
-      return parts;
-    }
-    const std::vector<Vector3f> roots = choose_roots();
+    const std::vector<Vector3f> roots = style_.cut == Cut::kBuzz ? std::vector<Vector3f>{} : choose_roots();
     std::vector<std::vector<Vector3f>> spines(roots.size());
     std::vector<float> widths(roots.size());
     cv::parallel_for_({0, static_cast<int>(roots.size())}, [&](const cv::Range& range) {
@@ -95,12 +96,16 @@ class Barber {
     });
     for (std::size_t i = 0; i < spines.size(); ++i) add_lock(spines[i], widths[i], static_cast<std::uint32_t>(i));
     if (style_.cut == Cut::kPonytail) add_tail();
-    parts.push_back(finish());
+    if (!roots.empty()) parts.push_back(finish(style_.rows));
+    add_short(roots, spines);
+    parts.push_back(finish(kShortRows));
     if (style_.cut == Cut::kPonytail) parts.push_back(band());
     return parts;
   }
 
  private:
+  static constexpr int kShortRows = 4;
+
   Vector3f row(const Points& points, int v) const { return points.row(v).transpose(); }
 
   float part_line() const { return style_.cut == Cut::kBob ? 0.020f : 0.0f; }
@@ -148,6 +153,7 @@ class Barber {
       const Vector3f p = root + shift_;
       if (above_hairline(p, style_.cut) < 0.002f || on_ear_tip(p)) return;
       if (style_.cut == Cut::kMohawk && std::abs(p.x()) > 0.013f) return;
+      if (style_.cut == Cut::kSpiky && p.y() < 0.344f + 0.006f * noise(p * 90)) return;  // ข้างหัวเป็นผมไล่จาง
       candidates.push_back(static_cast<int>(points.size()));
       points.push_back(root);
     };
@@ -193,10 +199,10 @@ class Barber {
     switch (style_.cut) {
       case Cut::kSpiky:
         // ผมด้านบนปัดไปข้างหน้าเฉียงข้างเดียว ลมหวีเดียวกันทั้งหัว
-        flow = (1 - 0.75f * top) * (q - crown).normalized() + top * Vector3f(0.55f, 0.25f, 0.75f) + 0.35f * Vector3f(noise(q * 38), 0, noise(q * 38 + Vector3f(9, 0, 4)));
-        length = 0.012f + 0.028f * top + 0.006f * front + 0.008f * chance(1);
-        lift = 0.02f + 0.55f * top + 0.35f * front;
-        gravity = 12.0f * (1 - top);
+        flow = (0.85f - 0.50f * top) * (q - crown).normalized() + top * Vector3f(0.45f, 0.15f, 0.75f) + 0.30f * Vector3f(noise(q * 26), 0, noise(q * 26 + Vector3f(9, 0, 4))) + 0.22f * Vector3f(noise(q * 95), 0, noise(q * 95 + Vector3f(2, 0, 7)));
+        length = 0.017f + 0.019f * top + 0.006f * front + 0.012f * chance(1);
+        lift = 0.10f + 0.34f * top + 0.42f * front;
+        gravity = 10.0f - 4.0f * top;
         break;
       case Cut::kBob: {
         const Vector3f part(part_line(), 0.40f, std::clamp(q.z(), -0.02f, 0.10f));
@@ -247,7 +253,8 @@ class Barber {
     flow = (flow - flow.dot(normal) * normal).normalized();
     Vector3f direction = (flow + lift * normal + 0.18f * Vector3f(chance(3) - 0.5f, chance(4) - 0.5f, chance(5) - 0.5f)).normalized();
 
-    const float layer = (0.0035f + 0.0085f * chance(6)) * (style_.cut == Cut::kSpiky || style_.cut == Cut::kMessy ? 0.30f + 0.70f * top : 1.0f);  // ช่อผมซ้อนกันหลายชั้น
+    const bool cropped = style_.cut == Cut::kSpiky || style_.cut == Cut::kMessy;
+    const float layer = (0.0035f + 0.0085f * chance(6)) * (cropped ? 0.30f + 0.70f * top : 1.0f);  // ช่อผมซ้อนกันหลายชั้น
     std::vector<Vector3f> spine{root - 0.002f * normal};
     Vector3f p = root;
     const float phase = 6.28f * chance(7);
@@ -276,6 +283,8 @@ class Barber {
         const Vector3f away = p - row(skin_.positions, v);
         const float depth = layer * std::min(1.0f, reached(s) / 0.010f) - out.dot(away);
         if (away.norm() > 0.05f) continue;
+        // ผมสั้นโค้งตามรูปหัว ไม่พุ่งตรงออกไปเป็นหนาม
+        if (cropped && again == 0) direction -= std::max(0.0f, direction.dot(out) - 0.8f * lift * (1 - 1.25f * t)) * out;
         // ผมยาวแนบหนังศีรษะจนพ้นช่วงกว้างสุดของหัว แล้วค่อยห้อยตรง
         const bool hugging = parted && here.y() > 0.265f;
         if (depth > 0 || hugging) p += (depth > 0 ? 1.0f : 0.6f) * depth * out;
@@ -319,12 +328,16 @@ class Barber {
       if (up[index].dot(out) < 0) up[index] = -up[index];
     }
     const bool falling = style_.cut == Cut::kLong || style_.cut == Cut::kBob || style_.cut == Cut::kPonytail;
+    const bool cropped = style_.cut == Cut::kSpiky;  // ปลายซอยไม่เท่ากัน จึงไม่ลู่เป็นปลายแหลม
     const float lock_shade = 0.80f + 0.34f * random_at(seed + 900);
     for (int k = 0; k < style_.strands; ++k) {
       const std::uint32_t own = seed * 4099 + static_cast<std::uint32_t>(k) * 13 + 7;
       const auto chance = [own](std::uint32_t n) { return random_at(own + n); };
       const float angle = 6.2831853f * chance(0), radius = std::sqrt(chance(1));
-      const float end = 0.70f + 0.30f * std::sqrt(chance(2)), stray = chance(3) < 0.07f ? 0.010f : 0.0012f;
+      const float end = cropped ? 0.50f + 0.50f * std::sqrt(chance(2)) : 0.70f + 0.30f * std::sqrt(chance(2)), stray = chance(3) < 0.025f ? 0.010f : 0.0012f;
+      // ปลายผมจับกันเป็นปอยย่อยในช่อ
+      const std::uint32_t tuft = seed * 97 + static_cast<std::uint32_t>(k % 7) * 5;
+      const float tuft_angle = 6.2831853f * random_at(tuft + 1), tuft_radius = std::sqrt(random_at(tuft + 2));
       const Vector3f drift = stray * Vector3f(chance(4) - 0.5f, chance(5) - 0.3f, chance(6) - 0.5f);
       const float twist = 1.7f * (chance(7) - 0.5f), shade = lock_shade * (0.74f + 0.52f * chance(8));
       std::vector<StrandPoint> strand;
@@ -335,18 +348,21 @@ class Barber {
         const float f = at - static_cast<float>(index);
         const auto between = [&](const std::vector<Vector3f>& list) { return Vector3f((1 - f) * list[index] + f * list[index + 1]); };
         const Vector3f wide = between(across).normalized(), high = between(up).normalized();
-        const float spread = width * (falling ? (0.80f + 0.35f * std::sin(3.0f * along)) * (1 - 0.55f * along * along * along) : 1.15f - 0.95f * std::pow(along, 1.2f));
-        const Vector3f offset = radius * (std::cos(angle) * wide + 0.55f * std::sin(angle) * high);
+        const float spread = width * (falling ? (0.80f + 0.35f * std::sin(3.0f * along)) * (1 - 0.55f * along * along * along) : 1.15f - (cropped ? 0.50f : 0.95f) * std::pow(along, 1.2f));
+        const float gather = (cropped ? 0.55f : 0.72f) * smooth(0.15f, 0.95f, along);
+        const float right = std::lerp(radius * std::cos(angle), tuft_radius * std::cos(tuft_angle), gather);
+        const float rise = std::lerp(radius * std::sin(angle), tuft_radius * std::sin(tuft_angle), gather);
+        const Vector3f offset = right * wide + 0.55f * rise * high;
         StrandPoint point;
         point.position = between(spine) + spread * offset + along * along * drift;
         point.normal = (0.8f * high + offset).normalized();
         point.across = (std::cos(twist) * wide + std::sin(twist) * high).normalized();
         point.reached = (1 - f) * reached[index] + f * reached[index + 1];
         // โคนและใต้ช่อได้แสงน้อยกว่า
-        point.shade = shade * (0.38f + 0.62f * smooth(0, 0.32f, along)) * (0.72f + 0.28f * radius * std::sin(angle));
+        point.shade = shade * (0.38f + 0.62f * smooth(0, 0.32f, along)) * (0.72f + 0.28f * rise);
         strand.push_back(point);
       }
-      add_strand(strand, random_at(seed + 300), chance(9));
+      add_strand(strand, kThickness, random_at(seed + 300), chance(9));
     }
   }
 
@@ -355,11 +371,11 @@ class Barber {
     float reached = 0, shade = 1;
   };
 
-  void add_strand(const std::vector<StrandPoint>& strand, float phase, float column) {
+  void add_strand(const std::vector<StrandPoint>& strand, float thickness, float phase, float column) {
     const float last = static_cast<float>(strand.size() - 1);
     for (std::size_t s = 0; s < strand.size(); ++s) {
       const StrandPoint& point = strand[s];
-      const float t = static_cast<float>(s) / last, half = style_.thickness * (1 - 0.80f * t * t * t);
+      const float t = static_cast<float>(s) / last, half = thickness * (1 - 0.80f * t * t * t);
       const auto k = static_cast<std::uint32_t>(positions_.size());
       for (const float side : {-1.0f, 1.0f}) {
         positions_.push_back(point.position + side * half * point.across);
@@ -372,33 +388,68 @@ class Barber {
     }
   }
 
-  // ผมเกรียน: เส้นสั้นทั่วหัว แนบไปตามแนวขวัญ
-  void add_buzz() {
-    constexpr float kPerArea = 1.15e6f;  // เส้นต่อตารางเมตร
+  // ผมสั้น ณ จุดหนึ่งบนหัว
+  struct Short {
+    float share, length, rise;
+    Vector3f flow;
+  };
+
+  // lock คือทิศที่ช่อผมข้างๆ ลู่ไป
+  Short short_hair(const Vector3f& p, const Vector3f& lock) const {
+    const float over = above_hairline(p, style_.cut), side = p.x() > 0 ? 1.0f : -1.0f, top = smooth(0.335f, 0.385f, p.y());
+    const Vector3f down(0.10f * side, -1.0f + 0.7f * top, 0.25f + 0.55f * top);
+    const float wisps = 0.45f * smooth(-0.006f, 0.003f, over) * smooth(0.014f, 0.006f, over);  // ไรผมอ่อนๆ
+    switch (style_.cut) {
+      case Cut::kBuzz:
+        return {density(p), (0.0052f - 0.0026f * top) * smooth(0.0f, 0.020f, over + 0.006f), 0.85f, down};
+      case Cut::kMohawk:
+        return {std::abs(p.x()) > 0.011f ? 0.9f * density(p) : 0.0f, 0.0020f, 0.6f, down};
+      case Cut::kSpiky: {
+        // ข้างไล่จางจากตอผมขึ้นไปหาผมด้านบน
+        const float below = density(p) * (1 - smooth(0.348f, 0.366f, p.y()));
+        return {std::max(below, wisps), std::lerp(0.0020f, 0.0170f, smooth(0.0f, 0.055f, over)), 0.55f,
+                Vector3f(0.05f * side, -1.0f, -0.20f) * (1 - smooth(0.330f, 0.360f, p.y())) + lock * smooth(0.330f, 0.360f, p.y())};
+      }
+      default:
+        return {wisps, 0.011f, 0.45f, lock};
+    }
+  }
+
+  // ปลูกทีละเส้นตามความหนาแน่นของผมคนจริง ราว 200 เส้นต่อตารางเซนติเมตร
+  void add_short(const std::vector<Vector3f>& roots, const std::vector<std::vector<Vector3f>>& spines) {
+    constexpr float kPerArea = 2.0e6f;
+    const auto lock_flow = [&](const Vector3f& p) {
+      std::size_t best = 0;
+      for (std::size_t i = 1; i < roots.size(); ++i) {
+        if ((roots[i] - p).squaredNorm() < (roots[best] - p).squaredNorm()) best = i;
+      }
+      return roots.empty() ? Vector3f(0, -1, 0) : Vector3f((spines[best][8] - spines[best][1]).normalized());
+    };
     std::uint32_t seed = 1;
     for (std::size_t t = 0; t < skin_.triangles.size(); t += 3) {
       const auto corner = [&](const Points& rows, std::size_t k) { return row(rows, static_cast<int>(skin_.triangles[t + k])); };
       const Vector3f a = corner(skin_.positions, 0), b = corner(skin_.positions, 1), c = corner(skin_.positions, 2);
-      if (density(a + shift_) + density(b + shift_) + density(c + shift_) <= 0) continue;
+      if (std::max({above_hairline(a + shift_, style_.cut), above_hairline(b + shift_, style_.cut), above_hairline(c + shift_, style_.cut)}) < -0.006f) continue;
+      const Vector3f lock = lock_flow((a + b + c) / 3);
       const int tries = static_cast<int>(0.5f * (b - a).cross(c - a).norm() * kPerArea + random_at(static_cast<std::uint32_t>(t) + 5));
       for (int i = 0; i < tries; ++i, seed += 11) {
         float x = random_at(seed), y = random_at(seed + 1);
         if (x + y > 1) x = 1 - x, y = 1 - y;
         const Vector3f root = (1 - x - y) * a + x * b + y * c, p = root + shift_;
-        if (on_ear_tip(p) || random_at(seed + 2) >= density(p)) continue;
+        const Short hair = short_hair(p, lock);
+        if (on_ear_tip(p) || random_at(seed + 2) >= hair.share) continue;
         const Vector3f normal = ((1 - x - y) * corner(skin_.normals, 0) + x * corner(skin_.normals, 1) + y * corner(skin_.normals, 2)).normalized();
-        const float top = smooth(0.335f, 0.385f, p.y()), side = p.x() > 0 ? 1.0f : -1.0f;
-        Vector3f flow = Vector3f(0.10f * side, -1.0f + 0.7f * top, 0.25f + 0.55f * top) + 0.55f * Vector3f(random_at(seed + 3) - 0.5f, random_at(seed + 4) - 0.5f, random_at(seed + 5) - 0.5f);
+        Vector3f flow = hair.flow + 0.55f * Vector3f(random_at(seed + 3) - 0.5f, random_at(seed + 4) - 0.5f, random_at(seed + 5) - 0.5f);
         flow = (flow - flow.dot(normal) * normal).normalized();
-        const float length = (0.0052f - 0.0026f * top) * (0.75f + 0.5f * random_at(seed + 6)) * smooth(0.0f, 0.020f, above_hairline(p, style_.cut) + 0.006f);
+        const float length = hair.length * (0.75f + 0.5f * random_at(seed + 6));
         const Vector3f across = flow.cross(normal);
-        const float shade = 0.45f + 1.5f * std::pow(random_at(seed + 7), 2.0f);  // ปนเส้นหงอก
+        const float pick = random_at(seed + 7), shade = style_.cut == Cut::kBuzz ? 0.45f + 1.5f * pick * pick : 0.60f + 0.5f * pick;  // เกรียนปนเส้นหงอก
         std::vector<StrandPoint> strand;
-        for (int s = 0; s <= style_.rows; ++s) {
-          const float u = static_cast<float>(s) / static_cast<float>(style_.rows);
-          strand.push_back({root + length * (u * flow + (0.85f * u - 0.35f * u * u) * normal), (normal + 0.3f * flow).normalized(), across, length * u, shade * (0.6f + 0.4f * u)});
+        for (int s = 0; s <= kShortRows; ++s) {
+          const float u = static_cast<float>(s) / kShortRows;
+          strand.push_back({root + length * (u * flow + hair.rise * (u - 0.4f * u * u) * normal), (normal + 0.3f * flow).normalized(), across, length * u, shade * (0.6f + 0.4f * u)});
         }
-        add_strand(strand, 0, random_at(seed + 8));
+        add_strand(strand, kShortThickness, 0, random_at(seed + 8));
       }
     }
   }
@@ -408,8 +459,10 @@ class Barber {
   }
 
   float density(const Vector3f& p) const {
-    const float edge = smooth(-0.004f, 0.012f, above_hairline(p, style_.cut));
-    if (style_.cut != Cut::kBuzz) return edge;
+    const float edge = smooth(-0.004f, style_.cut == Cut::kPonytail ? 0.024f : 0.012f, above_hairline(p, style_.cut));
+    // จอนบางลงไปทางปลาย และทรงสั้นไล่จางจากท้ายทอยขึ้นไป
+    const float over = above_hairline(p, style_.cut), sideburn = smooth(0.026f, 0.036f, p.z()) * smooth(0.060f, 0.050f, p.z());
+    if (style_.cut != Cut::kBuzz) return edge * (1 - 0.75f * sideburn * smooth(0.312f, 0.280f, p.y())) * (style_.cut == Cut::kSpiky ? std::lerp(0.45f, 1.0f, smooth(0.0f, 0.040f, over)) : 1.0f);
     // กลางหัวบาง ด้านข้างหนา
     const float top = smooth(0.348f, 0.378f, p.y() + 0.12f * std::max(0.0f, p.z() - 0.03f));
     return edge * (1 - 0.55f * top);
@@ -448,7 +501,8 @@ class Barber {
     return result;
   }
 
-  ModelPart finish() const {
+  // รวมเส้นที่สร้างไว้เป็นชิ้นเดียว แล้วเริ่มชิ้นใหม่
+  ModelPart finish(int rows) {
     ModelPart part;
     const auto count = static_cast<Eigen::Index>(positions_.size());
     part.positions.resize(count, 3);
@@ -462,10 +516,14 @@ class Barber {
       part.tints.row(v).setConstant(tints_[static_cast<std::size_t>(v)]);
       part.weights(v, kHead) = smooth(0.0f, 0.20f, p.y());  // ปลายผมยาวพาดอยู่กับไหล่
     }
-    part.uvs = uvs_;
-    part.bundle = style_.rows * 6;
+    part.bundle = rows * 6;
     part.triangles = scattered(static_cast<std::size_t>(part.bundle));
-    part.flex = flex_;
+    part.uvs = std::exchange(uvs_, {});
+    part.flex = std::exchange(flex_, {});
+    positions_.clear();
+    normals_.clear();
+    tints_.clear();
+    triangles_.clear();
     dress(part);
     return part;
   }

@@ -16,6 +16,7 @@ struct Face {
   Eigen::Matrix<float, 3, kJointCount> joints;
   std::vector<std::int32_t> joint_parents;
   cv::Vec3f skin_tone;  // BGR 0-1
+  Eigen::Vector3f build = Eigen::Vector3f::Zero();  // ไหล่ เอว สะโพก กว้างกว่าโครงกลางเป็นสัดส่วนเท่าไร
   std::vector<ModelPart> parts;
 };
 

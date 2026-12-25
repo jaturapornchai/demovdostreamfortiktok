@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
@@ -30,7 +29,6 @@
 #include <numeric>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
-#include <opencv2/videoio.hpp>
 #include <optional>
 #include <random>
 #include <stdexcept>
@@ -39,7 +37,8 @@
 #include <tuple>
 #include <vector>
 
-#include "capture/cameras.h"
+#include "capture/camera_source.h"
+#include "core/desktop.h"
 #include "core/paths.h"
 #include "live_face/arms.h"
 #include "live_face/face_tracker.h"
@@ -64,15 +63,11 @@ namespace fs = std::filesystem;
 
 constexpr char kTitle[] = "ตัวละครของฉัน";
 const cv::Size kWindowSize(1600, 950);  // ที่จอ 100%
-const cv::Size kCameraSize(1280, 720);  // พอสำหรับจับหน้า และกล้องส่งได้ถี่
-constexpr int kCameraRate = 60;  // กล้องที่ทำไม่ได้จะใช้ค่าใกล้ที่สุดของมัน
 constexpr int kPreviewWidth = 640;
 constexpr std::size_t kPointStep = 5;  // วาดจุดบนหน้าเว้นช่วง ไม่ให้บังหน้า
 constexpr float kPi = 3.14159265f;
 constexpr std::array<float, 3> kZoomSteps = {0.0f, 0.45f, 1.0f};  // ใบหน้า ครึ่งตัว เต็มตัว
 constexpr float kFullBody = 0.85f;  // ซูมไกลกว่านี้หมุนได้รอบตัว
-
-double now_seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 struct Arguments {
   std::string video;
@@ -103,71 +98,11 @@ Arguments parse(int argc, char** argv) {
 
 // ---------- กล้อง ----------
 
-// ภาพจากกล้อง วิดีโอ หรือโฟลเดอร์รูป
-class Source {
- public:
-  explicit Source(std::string path) : path_(std::move(path)) {
-    if (path_.empty() || !fs::is_directory(path_)) return;
-    for (const fs::directory_entry& entry : fs::directory_iterator(path_)) {
-      const std::string extension = entry.path().extension().string();
-      if (extension == ".jpg" || extension == ".png") images_.push_back(entry.path().string());
-    }
-    std::sort(images_.begin(), images_.end());
-    if (images_.empty()) throw std::runtime_error("โฟลเดอร์นี้ไม่มีรูป .jpg หรือ .png: " + path_);
-  }
-
-  // false เมื่อไม่มีภาพ ครั้งถัดไปจะเปิดใหม่
-  bool read(cv::Mat& frame) {
-    if (!images_.empty()) {
-      pace();
-      frame = cv::imread(images_[next_++ % images_.size()]);
-      return !frame.empty();
-    }
-    if (!path_.empty()) pace();
-    if (capture_.isOpened() && capture_.read(frame) && !frame.empty()) return true;
-    // เปิดใหม่ ทั้งกล้องที่หลุดและวิดีโอที่จบแล้ว (MSMF ย้อนกลับต้นไฟล์ไม่ได้)
-    open();
-    return capture_.isOpened() && capture_.read(frame) && !frame.empty();
-  }
-
- private:
-  void open() {
-    capture_.release();
-    if (!path_.empty()) {
-      capture_.open(path_, cv::CAP_MSMF);
-      const double fps = capture_.get(cv::CAP_PROP_FPS);
-      if (fps > 1) interval_ = 1 / fps;
-      return;
-    }
-    // เลือกแบบเดียวกับ capture_photos คือกล้อง USB ตัวแรก ไม่ใช่กล้องเสมือน
-    const std::vector<CameraDevice> cameras = list_cameras();
-    if (cameras.empty()) return;
-    const auto usb = std::find_if(cameras.begin(), cameras.end(), [](const auto& camera) { return camera.is_usb; });
-    capture_.open(usb == cameras.end() ? 0 : static_cast<int>(usb - cameras.begin()), cv::CAP_MSMF);
-    capture_.set(cv::CAP_PROP_FRAME_WIDTH, kCameraSize.width);
-    capture_.set(cv::CAP_PROP_FRAME_HEIGHT, kCameraSize.height);
-    capture_.set(cv::CAP_PROP_FPS, kCameraRate);
-  }
-
-  // ไฟล์อ่านได้เร็วเกินจริง จึงหน่วงให้เท่ากล้อง
-  void pace() {
-    std::this_thread::sleep_until(due_);
-    due_ = std::max(due_, std::chrono::steady_clock::now()) +
-           std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(interval_));
-  }
-
-  std::string path_;
-  cv::VideoCapture capture_;
-  std::vector<std::string> images_;
-  std::size_t next_ = 0;
-  double interval_ = 1.0 / 30;
-  std::chrono::steady_clock::time_point due_{};
-};
-
 // ผลจากภาพหนึ่งภาพ
 struct Sighting {
   std::optional<FaceObservation> face;
   std::vector<HandObservation> hands;
+  std::optional<BodyObservation> body;
   std::optional<float> glasses;  // หลักฐานว่าใส่แว่น ว่างเมื่อตัดสินไม่ได้
   cv::Mat preview;  // ว่างเมื่อกล้องไม่ส่งภาพ
   std::vector<cv::Point2f> points;  // จุดบน preview
@@ -199,11 +134,13 @@ class CameraFeed {
   struct Trackers {
     FaceTracker face;
     HandTracker hands;
+    BodyTracker body;
   };
 
   void run(std::stop_token stop, const fs::path& models, const std::string& video) try {
-    Trackers trackers{FaceTracker((models / "face_landmarker.task").string()), HandTracker((models / "hand_landmarker.task").string())};
-    Source source(video);
+    Trackers trackers{FaceTracker((models / "face_landmarker.task").string()), HandTracker((models / "hand_landmarker.task").string()),
+                      BodyTracker((models / "pose_landmarker_full.task").string())};
+    CameraSource source(video);
     cv::Mat frame;
     while (!stop.stop_requested()) {
       bool received = false;
@@ -218,6 +155,7 @@ class CameraFeed {
       } else {
         trackers.face.reset();
         trackers.hands.reset();
+        trackers.body.reset();
       }
       push(std::move(sighting));
       for (int i = 0; !received && i < 10 && !stop.stop_requested(); ++i) Sleep(100);
@@ -230,8 +168,10 @@ class CameraFeed {
   static void look(Trackers& trackers, const cv::Mat& frame, Sighting& sighting) {
     const double before = now_seconds();
     auto hands = std::async(std::launch::async, [&] { return trackers.hands.track(frame); });
+    auto body = std::async(std::launch::async, [&] { return trackers.body.track(frame); });
     sighting.face = trackers.face.track(frame);
     sighting.hands = hands.get();
+    sighting.body = body.get();
     if (sighting.face) sighting.glasses = glasses_evidence(frame, *sighting.face);
     sighting.track_ms = 1000 * (now_seconds() - before);
     sighting.size = frame.size();
@@ -240,6 +180,13 @@ class CameraFeed {
     const auto mark = [&](float x, float y) { sighting.points.emplace_back(static_cast<float>(x * scale), static_cast<float>(y * scale)); };
     for (const HandObservation& hand : sighting.hands) {
       for (const cv::Point2f& p : hand.points) mark(p.x, p.y);
+    }
+    if (sighting.body) {
+      for (const ArmObservation& arm : sighting.body->arms) {
+        for (std::size_t j = 0; j < arm.points.size(); ++j) {
+          if (arm.visible[j] > 0.5f) mark(arm.points[j].x, arm.points[j].y);
+        }
+      }
     }
     if (!sighting.face) return;
     for (std::size_t i = 0; i < sighting.face->points.size(); i += kPointStep) {
@@ -483,7 +430,7 @@ class Orbit {
  public:
   void wheel(float steps) { set_zoom(zoom_ - 0.1f * steps); }
   void set_zoom(float zoom) {
-    zoom_ = std::clamp(zoom, 0.0f, 1.0f);
+    zoom_ = std::clamp(zoom, -1.0f, 1.0f);
     limit();
   }
   void cycle_zoom() {
@@ -566,40 +513,6 @@ void print(Report report) {
 }
 
 // ---------- หน้าต่าง ----------
-
-// ขนาดเริ่มต้นตามสเกลจอ ไม่เกินพื้นที่ว่าง อยู่กลางจอ
-cv::Rect window_place() {
-  if (!glfwInit()) throw std::runtime_error("เริ่ม GLFW ไม่ได้");
-  GLFWmonitor* monitor = glfwGetPrimaryMonitor();
-  if (monitor == nullptr) throw std::runtime_error("ไม่พบจอภาพ");
-  int x = 0, y = 0, width = 0, height = 0;
-  glfwGetMonitorWorkarea(monitor, &x, &y, &width, &height);
-  float scale = 1;
-  glfwGetMonitorContentScale(monitor, &scale, nullptr);
-  const int title = cvRound(32 * scale);
-  const cv::Size size(std::min(cvRound(kWindowSize.width * scale), width),
-                      std::min(cvRound(kWindowSize.height * scale), height - title));
-  return {x + (width - size.width) / 2, y + title + (height - title - size.height) / 2, size.width, size.height};
-}
-
-// จอที่หน้าต่างอยู่มากที่สุด
-GLFWmonitor* monitor_under(const cv::Rect& window) {
-  int count = 0;
-  GLFWmonitor** monitors = glfwGetMonitors(&count);
-  GLFWmonitor* best = glfwGetPrimaryMonitor();
-  int shared = 0;
-  for (int i = 0; i < count; ++i) {
-    int x = 0, y = 0;
-    glfwGetMonitorPos(monitors[i], &x, &y);
-    const GLFWvidmode* mode = glfwGetVideoMode(monitors[i]);
-    const int area = (window & cv::Rect(x, y, mode->width, mode->height)).area();
-    if (area > shared) {
-      shared = area;
-      best = monitors[i];
-    }
-  }
-  return best;
-}
 
 enum Row { kFaceRow, kHairRow, kColorRow, kOutfitRow, kGlassesRow, kSceneRow, kWeatherRow, kCritterRow };
 // แถวแว่น: ตามกล้อง, ไม่ใส่, แล้วจึงเป็นแบบของแว่น
@@ -782,7 +695,7 @@ class App {
       if (!lost) image_size_ = sighting.size;
       if (!lost || has_frame_) {
         performer_->observe(sighting.face, image_size_, sighting.seconds);
-        arms_.observe(sighting.hands, sighting.face, image_size_, sighting.seconds);
+        arms_.observe(sighting.hands, sighting.body, sighting.face, image_size_, sighting.seconds);
       }
       eyewear_.observe(sighting.glasses, sighting.seconds);
       has_frame_ = !lost;
@@ -985,24 +898,10 @@ class App {
       hidden_ = !hidden_;
       pressed_ = {};
     } else if (code == GLFW_KEY_F11) {
-      toggle_fullscreen();
+      toggle_fullscreen(gpu_.window(), windowed_);
     } else if (code == GLFW_KEY_ESCAPE) {
       glfwSetWindowShouldClose(gpu_.window(), GLFW_TRUE);
     }
-  }
-
-  void toggle_fullscreen() {
-    GLFWwindow* window = gpu_.window();
-    if (glfwGetWindowMonitor(window) != nullptr) {
-      glfwSetWindowMonitor(window, nullptr, windowed_.x, windowed_.y, windowed_.width, windowed_.height, 0);
-    } else {
-      glfwGetWindowPos(window, &windowed_.x, &windowed_.y);
-      glfwGetWindowSize(window, &windowed_.width, &windowed_.height);
-      GLFWmonitor* monitor = monitor_under(windowed_);
-      const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-      glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
-    }
-    glfwSwapInterval(1);
   }
 
   bool on_panel() const { return !hidden_ && panel_.covers(mouse_); }
@@ -1091,26 +990,6 @@ class App {
   bool blank_preview_ = false, saved_ = false;
 };
 
-// โปรแกรมแบบหน้าต่างไม่มีคอนโซลเอง โหมดตรวจจึงใช้ของผู้เรียก เว้นแต่ถูกส่งต่อเข้าไฟล์หรือ pipe อยู่แล้ว
-void attach_console() {
-  if (GetStdHandle(STD_OUTPUT_HANDLE) == nullptr && AttachConsole(ATTACH_PARENT_PROCESS)) {
-    FILE* stream = nullptr;
-    freopen_s(&stream, "CONOUT$", "w", stdout);
-    freopen_s(&stream, "CONOUT$", "w", stderr);
-  }
-  SetConsoleOutputCP(CP_UTF8);
-}
-
-void show_error(const char* message, bool checking) {
-  if (checking) {
-    std::cerr << "ผิดพลาด: " << message << std::endl;
-    return;
-  }
-  std::wstring text(static_cast<std::size_t>(MultiByteToWideChar(CP_UTF8, 0, message, -1, nullptr, 0)), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, message, -1, text.data(), static_cast<int>(text.size()));
-  MessageBoxW(nullptr, text.c_str(), L"ตัวละครของฉัน", MB_ICONERROR | MB_SETFOREGROUND);
-}
-
 }  // namespace
 }  // namespace cloneface
 
@@ -1120,10 +999,13 @@ int main(int argc, char** argv) {
   try {
     const cloneface::Arguments arguments = cloneface::parse(argc, argv);
     const std::filesystem::path root = cloneface::project_root();
-    cloneface::App app(arguments, root, cloneface::window_place());
+    // การสร้างชุดถัดไปใช้ทุกแกนที่ได้ ต้องเหลือไว้ให้การวาดกับกล้อง ไม่งั้นภาพสะดุด
+    cv::setNumThreads(std::max(2, cv::getNumberOfCPUs() * 2 / 3));
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    cloneface::App app(arguments, root, cloneface::window_place(cloneface::kWindowSize));
     return app.run();
   } catch (const std::exception& error) {
-    cloneface::show_error(error.what(), checking);
+    cloneface::show_error(cloneface::kTitle, error.what(), checking);
     return 1;
   }
 }

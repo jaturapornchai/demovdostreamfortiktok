@@ -35,7 +35,8 @@ struct ModelPart {
   JointWeights weights;              // ส่วนที่รวมกันไม่ถึง 1 คืออยู่กับลำตัว
   LimbWeights limbs;                 // ว่างเมื่อชิ้นนี้ไม่ขยับตามแขน
   std::vector<Eigen::Vector2f> flex;  // ระยะที่ลมพัดให้เอนได้ (เมตร) และเฟสของช่อ ว่างเมื่อแข็ง
-  Points tints;                      // BGR 0-1 คูณกับ texture
+  // BGR 0-1 คูณกับ texture หรือถ้ามี relief คือลักษณะผิวจาก skin_traits แทน
+  Points tints;
   std::vector<std::uint32_t> triangles;
   // จำนวนดัชนีต่อเส้น เมื่อชิ้นนี้เป็นเส้นเล็กๆ ที่เรียงสลับทั่วทั้งชิ้น มองไกลจึงวาดแค่ส่วนต้นได้ 0 คือต้องวาดครบ
   int bundle = 0;
@@ -44,7 +45,7 @@ struct ModelPart {
   std::vector<Points> normal_offsets;
 
   cv::Mat texture;  // BGR
-  cv::Mat relief;   // ความนูนของผิว CV_16UC1 ใช้ uv เดียวกัน ว่างได้
+  cv::Mat relief;   // CV_16UC2 ความนูนและความมันของผิว ใช้ uv เดียวกัน ว่างได้
   Surface surface = Surface::kCloth;
   Tone tone = Tone::kOwn;
 };

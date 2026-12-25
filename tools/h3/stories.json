@@ -1,0 +1,51 @@
+{
+  "keep": "<Picture 1> is the presenter and the shop set. Keep her face, hair, yellow polo shirt, beige apron, the shelf, the two black ring lights, the table and the lighting exactly as in <Picture 1>. <Picture 2> is the product: a pastel green insulated tumbler with a green side handle, a plain clear transparent lid with a brushed steel rim, and a straight brushed stainless steel straw. Nothing green on the lid. Keep its shape, color, lid and straw exactly as in <Picture 2>.",
+  "shot": "Realistic vertical video, one continuous shot, locked-off camera, same framing as <Picture 1>. She is a warm, lively shop host who communicates only with her hands, eyes and head, in silence.",
+  "manner": "She never speaks: her lips stay gently closed in a soft natural smile the entire time, her teeth never show, and her cheeks and face stay relaxed exactly like in <Picture 1>. Her whole face, lips and chin stay fully visible: hands and tumbler never rise above her apron bib, and the top of the straw always stays below her collar. Natural hands with five fingers, relaxed fluid human movement, small shifts of the shoulders and head, natural blinking. She looks at the camera most of the time.",
+  "without": "Only her hands are used, the tumbler stays out of view.",
+  "ending": "Then she lowers both hands calmly below the table edge, sits upright and smiles softly at the camera with her lips closed, exactly like <Picture 1>.",
+  "chapters": {
+    "hello": [
+      "She raises one hand to chest height and waves hello to the viewers with small friendly waves, then opens both palms in welcome.",
+      "She gestures with both open hands at chest height, moving them apart and together, nodding softly and tilting her head.",
+      "She leans a little forward and glances down at her phone on the table to read it, nods, then looks up at the camera and offers one open palm.",
+      "She makes a small finger heart with one hand at chest height and sways her shoulders playfully once."
+    ],
+    "lift": [
+      "She reaches down below the table edge with one hand, takes the tumbler by its handle and raises it low in front of her stomach, just above the table, in the middle of the picture, and shows it to the viewers.",
+      "She holds the tumbler by its handle low in front of her stomach, turns it slowly to show its side, then points at the handle with the index finger of her other hand.",
+      "She keeps holding the tumbler by its handle low in front of her stomach with one hand and gestures with the other open hand, nodding and glancing down at the tumbler once.",
+      "She pats the tumbler gently with her free hand, nods at the viewers, then lowers the tumbler below the table edge and puts it away."
+    ],
+    "comments": [
+      "She leans a little forward and looks down at her phone on the table to read it, her eyes moving along the lines, nodding slowly as she understands.",
+      "She looks up at the camera, raises one open palm at chest height, then counts one, two, three on her fingers in front of her apron.",
+      "She gestures with both hands at chest height, shows a small size between her two palms and tilts her head.",
+      "She presses her palms together at chest height, well below her chin, tilts her head sweetly and looks at the viewers with pleading friendly eyes."
+    ],
+    "lid": [
+      "She reaches down below the table edge with both hands, brings up the tumbler and holds it with both hands low in front of her stomach, just above the table.",
+      "She holds the tumbler by its handle in one hand low in front of her stomach, tips it slightly toward the camera to show the clear lid, and taps the lid lightly with a fingertip of her other hand.",
+      "She holds the tumbler with both hands low against her apron like something precious, sways her shoulders gently and tilts her head at the viewers.",
+      "She gives the tumbler one last look, nods at the camera, then lowers the tumbler below the table edge and puts it away."
+    ],
+    "hot": [
+      "She fans herself with one open hand beside her shoulder as if the day is hot, then relaxes her shoulders.",
+      "She gestures with both hands at chest height, shrugging her shoulders lightly and shaking her head gently.",
+      "She straightens the front of her apron with both hands at waist height, glances briefly down at her phone, then looks up and offers one open palm.",
+      "She places one hand on her heart and bows her head slightly in thanks to the viewers."
+    ],
+    "close": [
+      "She reaches down below the table edge with one hand, takes the tumbler by its handle and raises it low in front of her stomach, just above the table, looking proud.",
+      "She moves the tumbler a little toward the camera to show it closer, still low, then brings it back in front of her stomach and strokes its smooth side with her other palm.",
+      "She tilts the tumbler sideways low in front of her stomach to show its narrow base, traces the base with a finger, then sets it upright again and gestures with her free hand.",
+      "She nods and gives a small thumbs up at chest height with her free hand, then lowers the tumbler below the table edge and puts it away."
+    ],
+    "invite": [
+      "She reaches down below the table edge with one hand, takes the tumbler by its handle and raises it low in front of her stomach, just above the table.",
+      "Holding the tumbler low in one hand, she points with the index finger of her other hand down toward the lower left corner of the picture twice, inviting the viewers to press the basket button.",
+      "She holds the tumbler with both hands low in front of her stomach, tilts her head with pleading friendly eyes and raised inner eyebrows and sways playfully once.",
+      "She lowers the tumbler below the table edge and puts it away, then waves one hand at chest height in thanks."
+    ]
+  }
+}

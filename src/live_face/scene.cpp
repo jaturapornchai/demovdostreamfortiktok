@@ -10,10 +10,9 @@
 namespace cloneface {
 namespace {
 
-constexpr int kMaxSamples = 40;  // จำนวนภาพที่เฉลี่ยก่อนหยุดคำนวณฉาก
+constexpr int kMaxSamples = 200;  // จำนวนภาพที่เฉลี่ยก่อนหยุดคำนวณฉาก
 // วาดทีละแถบต่อเฟรม ฉากหนักจึงไม่ทำให้ตัวละครกระตุก ระหว่างกล้องขยับใช้ภาพย่อแทน
 constexpr int kPreviewScale = 3;
-constexpr double kFrameBudget = 3.5;  // มิลลิวินาทีของการ์ดจอต่อเฟรม
 const cv::Size kEnvironmentSize(512, 256);
 
 constexpr char kVertex[] = R"(#version 450
@@ -38,6 +37,8 @@ const float PI = 3.14159265;
 float seed;
 
 float hash1(float n) { return fract(sin(n) * 43758.5453); }
+// ค่าสุ่มสองตัวที่กระจายสม่ำเสมอข้ามรอบการเฉลี่ย (ลำดับ Kronecker) ภาพเรียบเร็วกว่าการสุ่มอิสระทุกรอบ
+vec2 spread(float slot, vec2 pace) { return fract(vec2(hash1(seed + slot), hash1(seed + slot + 3.4)) + float(sample_index) * pace); }
 float hash2(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float noise(vec3 x) {
@@ -67,7 +68,8 @@ vec3 normal_at(vec3 p, float e) {
 float shadow(vec3 p, vec3 l, float far) {
   // กระจายทิศเล็กน้อยทุกเฟรม เฉลี่ยแล้วได้ขอบเงานุ่ม
   vec3 u = normalize(cross(l, vec3(0.3, 1, 0.2))), v = cross(l, u);
-  float a = 2.0 * PI * hash1(seed + 1.7), r = 0.022 * sqrt(hash1(seed + 5.1));
+  vec2 pick = spread(1.7, vec2(0.7548776662, 0.5698402910));
+  float a = 2.0 * PI * pick.x, r = 0.022 * sqrt(pick.y);
   l = normalize(l + r * (cos(a) * u + sin(a) * v));
   float t = 0.02;
   for (int i = 0; i < 60 && t < far; ++i) {
@@ -100,8 +102,8 @@ vec3 trace(vec3 ro, vec3 rd, float far) {
   return shade(p, normal_at(p, 0.0006 + 0.0006 * hit.x), rd, hit.y, hit.x);
 }
 void main() {
-  seed = hash2(gl_FragCoord.xy + 0.5) * 61.0 + float(sample_index) * 3.71;
-  vec2 jitter = (vec2(hash1(seed), hash1(seed + 9.3)) - 0.5) * pixel * 2.0;
+  seed = hash2(gl_FragCoord.xy + 0.5) * 61.0;
+  vec2 jitter = (spread(9.3, vec2(0.8191725134, 0.6710436067)) - 0.5) * pixel * 2.0;
   vec3 ro = eye, rd;
   if (panorama) {
     vec2 a = (ndc + jitter) * vec2(PI, 0.5 * PI);
@@ -628,7 +630,8 @@ vec3 shade(vec3 p, vec3 n, vec3 rd, float m, float t) {
     float wet = m < 1.5 ? smoothstep(0.30, 0.58, fbm(vec3(p.xz * 0.75, 2.0), 4) + 0.35 * rain) : 0.35 + 0.4 * rain;
     wet *= 1.0 - 0.75 * snow;
     float rough = mix(0.11, 0.008, wet);
-    vec3 offset = vec3(hash1(seed + 2.0) - 0.5, 0, hash1(seed + 3.0) - 0.5) * 2.0 * rough + vec3(noise(p * 25.0) - 0.5, 0, noise(p * 25.0 + 7.0) - 0.5) * 0.03;
+    vec2 pick = spread(22.0, vec2(0.8566748839, 0.7338918566)) - 0.5;
+    vec3 offset = vec3(pick.x, 0, pick.y) * 2.0 * rough + vec3(noise(p * 25.0) - 0.5, 0, noise(p * 25.0 + 7.0) - 0.5) * 0.03;
     vec3 r = reflect(rd, normalize(n + offset));
     r.y = abs(r.y);
     vec2 hit = march(p + n * 0.01, r, 60.0);
@@ -768,8 +771,8 @@ void SceneRenderer::render_preview(const GpuProgram& program, SceneView& view) {
                          GL_COLOR_BUFFER_BIT, GL_LINEAR);
 }
 
-// ขยายหรือย่อแถบให้ใช้เวลาใกล้ kFrameBudget โดยไม่รอผลจับเวลาที่ยังไม่มา
-void SceneRenderer::pace(SceneView& view) {
+// ขยายหรือย่อแถบให้ใช้เวลาใกล้ budget โดยไม่รอผลจับเวลาที่ยังไม่มา
+void SceneRenderer::pace(SceneView& view, double budget) {
   if (!view.timing_) return;
   GLint ready = GL_FALSE;
   glGetQueryObjectiv(view.timer_, GL_QUERY_RESULT_AVAILABLE, &ready);
@@ -777,12 +780,12 @@ void SceneRenderer::pace(SceneView& view) {
   GLuint64 nanoseconds = 0;
   glGetQueryObjectui64v(view.timer_, GL_QUERY_RESULT, &nanoseconds);
   view.timing_ = false;
-  const double change = std::clamp(kFrameBudget * 1e6 / static_cast<double>(std::max<GLuint64>(nanoseconds, 1)), 0.25, 1.4);
+  const double change = std::clamp(budget * 1e6 / static_cast<double>(std::max<GLuint64>(nanoseconds, 1)), 0.25, 1.4);
   const int height = view.image_.size().height;
   view.rows_ = std::clamp(cvRound(change * view.rows_), std::max(1, height / 100), std::max(1, height / 4));
 }
 
-void SceneRenderer::render(SceneView& view, const Eigen::Matrix4f& clip, const Eigen::Vector3f& eye) {
+void SceneRenderer::render(SceneView& view, const Eigen::Matrix4f& clip, const Eigen::Vector3f& eye, double budget) {
   if (view.scene_ != scene_ || view.weather_ != weather_ || !clip.isApprox(view.clip_, 1e-6f)) {
     view.samples_ = -1;
     view.row_ = 0;
@@ -804,7 +807,7 @@ void SceneRenderer::render(SceneView& view, const Eigen::Matrix4f& clip, const E
     render_preview(program, view);
     view.samples_ = 0;
   } else {
-    pace(view);
+    pace(view, budget);
     glUniform2f(program.at("pixel"), 1.0f / static_cast<float>(size.width), 1.0f / static_cast<float>(size.height));
     glUniform1i(program.at("sample_index"), view.samples_);
     view.target_.bind();
