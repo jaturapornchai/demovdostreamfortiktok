@@ -152,14 +152,14 @@ python tools\h3\make_story.py build\h3 4 7
 ตัววาดยังรันบนเครื่องที่มีการ์ดจอ ส่วนเซิร์ฟเวอร์ที่ถือโดเมนทำหน้าที่ส่งต่ออย่างเดียว เชื่อมกันด้วย [Tailscale](https://tailscale.com/) จึงไม่ต้องเปิดพอร์ตที่บ้าน
 
 ```
-คนดู --https--> Caddy บนเซิร์ฟเวอร์ --Tailscale--> พอร์ต 8111 บนเครื่องที่วาด
+คนดู --https--> Caddy บนเซิร์ฟเวอร์ --Tailscale (8112)--> พอร์ต 8111 บนเครื่องที่วาด
 ```
 
 1. ใส่ `PUBLIC_SITE=https://live.example.com` ใน `.env` แล้วเปิดไลฟ์ใหม่ โปรแกรมจะเปิดพอร์ต 8111 เพิ่ม
-2. บนเครื่องที่วาด เปิดพอร์ตนี้ให้เฉพาะเครื่องใน Tailscale ของเรา
+2. บนเครื่องที่วาด เปิดทางเข้าให้เฉพาะเครื่องใน Tailscale ของเรา ใช้พอร์ต 8112 เพราะถ้าใช้ 8111 ซ้ำกัน ไลฟ์จะเปิดครั้งต่อไปไม่ได้
 
 ```powershell
-tailscale serve --bg --tcp=8111 tcp://localhost:8111
+tailscale serve --bg --tcp=8112 tcp://localhost:8111
 ```
 
 3. บนเซิร์ฟเวอร์ เพิ่มบล็อกนี้ใน Caddyfile (ลองกับ Caddy 2.6)
@@ -167,7 +167,7 @@ tailscale serve --bg --tcp=8111 tcp://localhost:8111
 ```
 live.example.com {
 	encode zstd gzip
-	reverse_proxy <ที่อยู่ Tailscale ของเครื่องที่วาด>:8111 {
+	reverse_proxy <ที่อยู่ Tailscale ของเครื่องที่วาด>:8112 {
 		header_up Host localhost:8111
 		buffer_requests
 		max_buffer_size 8KB
