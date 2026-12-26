@@ -1,11 +1,15 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "live_presenter/game.h"
+#include "live_presenter/moves.h"
 #include "live_presenter/wording.h"
 
 namespace cloneface {
@@ -25,13 +29,13 @@ struct Faq {
 struct Pitch {
   std::size_t product;  // เริ่มที่ 1 และ 0 คือทั้งร้าน
   std::string angle;
-  std::string film = {};  // ชื่อตอนของวิดีโอที่เข้ากับเรื่องนี้ ว่างคือพูดตอนไหนก็ได้
+  std::string move = {};  // ท่าตอนเปิดเรื่อง ว่างคือแล้วแต่คำพูด
 };
 
-// วิดีโอของพิธีกรหนึ่งตอน เริ่มและจบที่ท่าเดียวกับ host_picture
-struct Film {
-  std::string name;
-  std::filesystem::path file;
+// ป้ายข้อมูลที่เด้งขึ้นจอตอนพูดถึงเรื่องนั้น
+struct Note {
+  std::vector<std::string> words;
+  std::string label, value;
 };
 
 // ข้อมูลร้านที่เจ้าของอนุมัติให้พูด อ่านจาก shop/shop.json
@@ -45,8 +49,12 @@ struct Shop {
   std::vector<Faq> faq;
   std::vector<Pitch> pitches;
   std::vector<Film> films;  // เฉพาะที่มีไฟล์อยู่ ว่างคือใช้ภาพนิ่ง
+  std::vector<Move> moves;  // ท่าที่อยู่ในวิดีโอเหล่านั้น คำที่เข้ากันได้หลายท่าใช้ท่าที่มาก่อน
+  std::vector<std::string> not_moves;  // คำที่มีคำของท่าซ่อนอยู่โดยบังเอิญ เช่น ฝาก กับ ฝา
   SpokenWords spoken;
   std::vector<std::string> never_read;  // ข้อความที่มีคำเหล่านี้ไม่อ่านออกเสียง
+  std::vector<Game> games = {};
+  std::vector<Note> notes = {};
 };
 
 Shop load_shop(const std::filesystem::path& folder);
@@ -79,7 +87,14 @@ std::string shipping_terms(const Shop& shop);
 std::string prepared_answer(const Shop& shop, std::string_view question);
 std::string prepared_pitch(const Shop& shop, std::size_t product);
 
-// แนวการขายถัดไป เลือกที่เข้ากับตอนของวิดีโอที่เห็นอยู่ก่อน แต่ไม่พูดเรื่องเดิมบ่อยกว่าเรื่องอื่นมาก used คือจำนวนครั้งที่พูดไปแล้ว
-std::size_t next_pitch(const Shop& shop, const std::vector<int>& used, std::string_view film);
+// ป้ายของเรื่องที่ประโยคนี้พูดถึง ว่างคือไม่มี
+const Note* note_for(const Shop& shop, std::string_view sentence);
+
+// ท่าที่เข้ากับเรื่องในประโยค ว่างคือไม่มีท่าเฉพาะ
+std::optional<std::size_t> move_for(const Shop& shop, std::string_view text);
+// ท่าตามชื่อ ว่างคือไม่ได้ถ่ายไว้
+std::optional<std::size_t> move_named(const Shop& shop, std::string_view name);
+// ท่าของประโยคที่พูดต่อจากท่า before ประโยคที่ไม่มีท่าเฉพาะถือท่าเดิมต่อ คนไม่ได้เปลี่ยนท่าทุกประโยค
+std::optional<std::size_t> move_after(const Shop& shop, std::string_view sentence, bool coaxing, bool selling, std::optional<std::size_t> before);
 
 }  // namespace cloneface

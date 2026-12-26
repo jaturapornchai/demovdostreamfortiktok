@@ -225,6 +225,10 @@ button {
   mask: linear-gradient(transparent, #000 12%);
 }
 
+.chats.low {
+  height: calc(270 * var(--u));
+}
+
 .chats li {
   display: flex;
   flex-shrink: 0;
@@ -270,6 +274,124 @@ button {
   font-weight: 600;
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+/* ---------- เกมและป้ายข้อมูล ---------- */
+
+.game {
+  position: absolute;
+  bottom: calc(476 * var(--u));
+  left: calc(28 * var(--u));
+  display: grid;
+  gap: calc(10 * var(--u));
+  width: calc(700 * var(--u));
+  padding: calc(18 * var(--u)) calc(20 * var(--u)) calc(12 * var(--u));
+  border-radius: calc(28 * var(--u));
+  background: rgb(23 23 28 / 0.8);
+  animation: pop 0.45s ease-out;
+}
+
+.game h2 {
+  font-size: calc(34 * var(--u));
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.game p {
+  color: var(--soft);
+  font-size: calc(24 * var(--u));
+  line-height: 1.5;
+}
+
+.choice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(16 * var(--u));
+  height: calc(68 * var(--u));
+  padding: 0 calc(20 * var(--u)) 0 calc(10 * var(--u));
+  overflow: hidden;
+  border-radius: calc(18 * var(--u));
+  background: rgb(255 255 255 / 0.14);
+  font-size: calc(32 * var(--u));
+  font-weight: 600;
+  text-align: left;
+  transition: opacity 0.4s;
+}
+
+.choice:disabled {
+  cursor: default;
+}
+
+.choice::before {
+  position: absolute;
+  inset: 0;
+  background: rgb(254 44 85 / 0.6);
+  transform: scaleX(var(--share));
+  transform-origin: left;
+  transition: transform 0.5s ease-out;
+  content: '';
+}
+
+.choice > * {
+  position: relative;
+}
+
+.choice b {
+  width: calc(48 * var(--u));
+  border-radius: calc(12 * var(--u));
+  background: #fff;
+  color: var(--ink);
+  font-size: calc(30 * var(--u));
+  line-height: calc(48 * var(--u));
+  text-align: center;
+}
+
+.choice span {
+  flex: 1;
+}
+
+.choice em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.choice.win::before {
+  background: #14915b;
+}
+
+.choice.lose {
+  opacity: 0.55;
+}
+
+.note {
+  position: absolute;
+  bottom: calc(800 * var(--u));
+  left: calc(36 * var(--u));
+  display: grid;
+  padding: calc(12 * var(--u)) calc(28 * var(--u));
+  border-radius: calc(24 * var(--u));
+  background: #fff;
+  color: var(--ink);
+  rotate: -3deg;
+  animation: pop 0.45s ease-out;
+}
+
+/* คำบรรยายอยู่ตรงที่เดิมของป้าย */
+.caption ~ .note {
+  bottom: calc(930 * var(--u));
+}
+
+.note span {
+  font-size: calc(28 * var(--u));
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.note strong {
+  color: var(--red);
+  font-size: calc(54 * var(--u));
+  line-height: 1.35;
 }
 
 /* ---------- สินค้า ---------- */
@@ -540,6 +662,17 @@ button {
   }
 }
 
+@keyframes pop {
+  0% {
+    opacity: 0;
+    scale: 0.7;
+  }
+  65% {
+    opacity: 1;
+    scale: 1.05;
+  }
+}
+
 @keyframes rise {
   from {
     transform: scale(0.3);
@@ -576,6 +709,8 @@ button {
 @media (prefers-reduced-motion: reduce) {
   .chats li,
   .basket,
+  .game,
+  .note,
   .floating .icon {
     animation: none;
   }

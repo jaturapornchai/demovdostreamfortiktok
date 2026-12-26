@@ -1,7 +1,9 @@
 #include "live_presenter/viewers.h"
 
 #include <algorithm>
+#include <format>
 #include <fstream>
+#include <iterator>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 
@@ -50,6 +52,13 @@ std::optional<Comment> Viewers::next(double now) {
   comment.kind = question ? Comment::Kind::kQuestion : Comment::Kind::kChatter;
   comment.seconds = now;
   return comment;
+}
+
+Comment Viewers::vote(double now, std::size_t choices) {
+  constexpr const char* kWays[] = {"{}", "ข้อ {}", "{} ค่ะ", "ตอบ {}", "{} ครับ"};
+  const std::size_t choice = std::uniform_int_distribution<std::size_t>(1, choices)(random_);
+  const char* way = kWays[std::uniform_int_distribution<std::size_t>(0, std::size(kWays) - 1)(random_)];
+  return {0, pick(names_, recent_names_), std::vformat(way, std::make_format_args(choice)), Comment::Kind::kChatter, now};
 }
 
 int Viewers::watching(double now) {

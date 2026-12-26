@@ -30,20 +30,49 @@ Product read_product(const Json& json, const std::filesystem::path& folder) {
   return product;
 }
 
+Film read_film(const Json& json, const std::filesystem::path& folder) {
+  Film film{json.at("name"), folder / json.at("file").get<std::string>(), {}};
+  for (const auto& [first, last] : json.value("skip", std::vector<std::pair<int, int>>())) film.flaws.push_back({first, last});
+  return film;
+}
+
+// ท่าในวิดีโอที่ไม่มีไฟล์ถือว่าไม่ได้ถ่ายไว้ named คือชื่อวิดีโอทั้งหมดในรายการ
+Move read_move(const Json& json, const std::vector<Film>& films, const std::set<std::string>& named) {
+  Move move{json.at("name"), json.value("words", std::vector<std::string>()), {}, json.value("rest", false), json.value("hold", false), json.value("closeup", false)};
+  for (const auto& [name, spans] : json.at("at").items()) {
+    if (!named.contains(name)) throw std::runtime_error("ท่า " + move.name + " ใน shop/shop.json อ้างวิดีโอที่ไม่มีในรายการ: " + name);
+    const auto film = std::ranges::find(films, name, &Film::name);
+    for (const auto& [first, last] : spans.get<std::vector<std::pair<int, int>>>()) {
+      if (first < 0 || last < first) throw std::runtime_error("ช่วงภาพของท่า " + move.name + " ใน shop/shop.json ไม่ถูกต้อง");
+      if (film != films.end()) move.spans.push_back({static_cast<std::size_t>(film - films.begin()), first, last});
+    }
+  }
+  return move;
+}
+
+Game read_game(const Json& json) {
+  Game game{json.at("question"), json.at("choices"), json.value("right", std::size_t{0}), json.at("ask"), json.at("reveal")};
+  if (game.choices.size() < 2 || game.right > game.choices.size()) throw std::runtime_error("เกมใน shop/shop.json ต้องมีอย่างน้อย 2 ข้อ และข้อที่ถูกต้องมีอยู่จริง: " + game.question);
+  return game;
+}
+
 Shop read_shop(const Json& json, const std::filesystem::path& folder) {
   Shop shop{json.at("shop"), json.at("host"), folder / json.at("host_picture").get<std::string>(), json.at("ai_answer"), json.at("unknown_answer"),
-            json.at("shipping").get<int>(), json.at("free_shipping_from").get<int>(), json.at("policies"), {}, {}, {}, {}, json.at("spoken"), json.at("never_read")};
+            json.at("shipping").get<int>(), json.at("free_shipping_from").get<int>(), json.at("policies"), {}, {}, {}, {}, {}, json.value("not_moves", std::vector<std::string>()), json.at("spoken"), json.at("never_read")};
   for (const Json& product : json.at("products")) shop.products.push_back(read_product(product, folder));
   for (const Json& entry : json.at("faq")) shop.faq.push_back({entry.at("words"), entry.at("answer")});
-  for (const Json& entry : json.at("pitches")) shop.pitches.push_back({entry.at("product").get<std::size_t>(), entry.at("angle"), entry.value("film", "")});
-  std::vector<std::string> named{""};
+  for (const Json& entry : json.at("pitches")) shop.pitches.push_back({entry.at("product").get<std::size_t>(), entry.at("angle"), entry.value("move", "")});
+  for (const Json& entry : json.value("games", Json::array())) shop.games.push_back(read_game(entry));
+  for (const Json& entry : json.value("notes", Json::array())) shop.notes.push_back({entry.at("words"), entry.at("label"), entry.at("value")});
+  std::set<std::string> named;
   for (const Json& entry : json.value("films", Json::array())) {
-    const Film film{entry.at("name"), folder / entry.at("file").get<std::string>()};
-    named.push_back(film.name);
+    const Film film = read_film(entry, folder);
+    named.insert(film.name);
     if (std::filesystem::exists(film.file)) shop.films.push_back(film);
   }
+  for (const Json& entry : json.value("moves", Json::array())) shop.moves.push_back(read_move(entry, shop.films, named));
   for (const Pitch& pitch : shop.pitches) {
-    if (std::ranges::find(named, pitch.film) == named.end()) throw std::runtime_error("แนวการขายใน shop/shop.json อ้างวิดีโอที่ไม่มีในรายการ: " + pitch.film);
+    if (!pitch.move.empty() && std::ranges::find(shop.moves, pitch.move, &Move::name) == shop.moves.end()) throw std::runtime_error("แนวการขายใน shop/shop.json อ้างท่าที่ไม่มีในรายการ: " + pitch.move);
   }
   const auto known = [&shop](const Pitch& pitch) { return pitch.product <= shop.products.size(); };
   if (shop.products.empty() || shop.pitches.empty()) throw std::runtime_error("ต้องมีสินค้าและแนวการขายอย่างน้อยอย่างละ 1 รายการ");
@@ -74,6 +103,8 @@ std::string instructions(const Shop& shop) {
       "- ประโยคสั้นๆ แบบคนพูดทีละจังหวะหายใจ ไม่เกิน 45 ตัวอักษร ขึ้นบรรทัดใหม่ทุกประโยค\n"
       "- ตอบคำถาม 1 ถึง 3 ประโยค ประโยคแรกตอบให้ตรงคำถามก่อนเลย คำถามถูกอ่านออกเสียงไปแล้ว ไม่ต้องทวน ไม่ต้องทักทายซ้ำ\n"
       "- ตอบเสร็จแล้วพยายามขาย เชื่อมประโยชน์ของสินค้าเข้ากับสิ่งที่เขาถาม บางครั้งถามกลับสั้นๆ ให้เขาคุยต่อ\n"
+      "- ไลฟ์ต้องสนุก คนดูเลื่อนผ่านได้ทุกวินาที ประโยคแรกต้องทำให้อยากฟังต่อ เล่าเป็นภาพเหตุการณ์ที่เขาเจอจริงแทนการท่องคุณสมบัติ "
+      "พูดเรื่องเดียวต่อรอบ สลับประโยคสั้นมากกับประโยคปกติ มีจังหวะตกใจ สงสัย หรือแซวคนดูบ้าง\n"
       "- อ้อนให้ซื้อแบบน้องสาวขี้อ้อน เสียงหวาน ลงท้ายว่า น้า หรือ นะคะ เช่น รับไปลองสักใบน้า / กดตะกร้าให้หนูหน่อยน้า / ฝากกดหัวใจให้หนูด้วยน้า "
       "คิดคำใหม่ทุกครั้งให้เข้ากับเรื่องที่คุย ถ้าเขาปฏิเสธหรือของไม่เหมาะ ไม่ตื๊อ\n"
       "- ลูกค้าไลฟ์นี้ชอบกวน ถ้าเขาแซวหรือถามเล่นๆ ให้รับมุกแล้วกวนกลับอย่างน่ารักก่อน แล้วค่อยวกเข้าแก้ว มุกต้องสั้น คิดใหม่ทุกครั้ง ไม่ใส่ตัวเลขที่แต่งขึ้น "
@@ -83,6 +114,7 @@ std::string instructions(const Shop& shop) {
       "ความจริงมาก่อนการขาย\n"
       "- ใช้เฉพาะข้อมูลข้างล่าง ถ้าไม่มีคำตอบ ให้บอกตรงๆ ว่ายังไม่มีข้อมูล แล้วบอกว่าจะให้แอดมินตอบ ห้ามเดา\n"
       "- ห้ามแต่งส่วนลด ของแถม วิธีจ่ายเงิน จำนวนคงเหลือ ยอดขาย รีวิว หรือบอกว่าใกล้หมด ใกล้หมดเวลา ราคาจะขึ้น\n"
+      "- เกมทายในไลฟ์เล่นเอาสนุก ไม่มีของรางวัล ห้ามพูดว่ามีของแจก\n"
       "- ห้ามพูดว่าส่งฟรีลอยๆ ต้องบอกในประโยคเดียวกันว่าต้องซื้อครบเท่าไร ซื้อไม่ถึงให้บอกค่าส่งด้วย\n"
       "- ถ้าถามว่าใส่ ทน หรือทำอะไรได้ไหม แล้วข้อมูลไม่ได้เขียนไว้ตรงๆ ให้เล่นมุกได้ แต่ต้องบอกว่ายังไม่มีข้อมูล ห้ามตอบว่าได้\n"
       "- ถ้าสินค้าไม่เหมาะกับที่เขาต้องการ บอกตรงๆ แล้วเสนอชิ้นที่เหมาะถ้ามี\n"
@@ -186,14 +218,34 @@ std::string prepared_pitch(const Shop& shop, std::size_t product) {
   return std::format("{}ค่ะ\n{}\nราคา {} บาท กดตะกร้าได้เลยนะคะ", item.name, item.facts.front(), item.price);
 }
 
-std::size_t next_pitch(const Shop& shop, const std::vector<int>& used, std::string_view film) {
-  constexpr int kAway = 3;  // เรื่องที่ไม่เข้ากับภาพต้องพูดน้อยกว่ากันเกินหนึ่งรอบจึงได้พูดก่อน
-  const auto cost = [&](std::size_t i) { return 2 * used[i] + (film.empty() || shop.pitches[i].film == film ? 0 : kAway); };
-  std::size_t best = 0;
-  for (std::size_t i = 1; i < shop.pitches.size(); ++i) {
-    if (cost(i) < cost(best)) best = i;
+const Note* note_for(const Shop& shop, std::string_view sentence) {
+  const auto found = std::ranges::find_if(shop.notes, [sentence](const Note& note) { return std::ranges::any_of(note.words, [sentence](const std::string& word) { return contains(sentence, word); }); });
+  return found == shop.notes.end() ? nullptr : &*found;
+}
+
+std::optional<std::size_t> move_for(const Shop& shop, std::string_view text) {
+  std::string rest(text);
+  for (const std::string& word : shop.not_moves) {
+    for (std::size_t at = rest.find(word); at != std::string::npos; at = rest.find(word, at)) rest.replace(at, word.size(), " ");
   }
-  return best;
+  for (std::size_t i = 0; i < shop.moves.size(); ++i) {
+    const std::vector<std::string>& words = shop.moves[i].words;
+    if (!shop.moves[i].spans.empty() && std::any_of(words.begin(), words.end(), [&rest](const std::string& word) { return contains(rest, word); })) return i;
+  }
+  return std::nullopt;
+}
+
+std::optional<std::size_t> move_named(const Shop& shop, std::string_view name) {
+  const auto found = std::ranges::find(shop.moves, name, &Move::name);
+  if (found == shop.moves.end() || found->spans.empty()) return std::nullopt;
+  return static_cast<std::size_t>(found - shop.moves.begin());
+}
+
+std::optional<std::size_t> move_after(const Shop& shop, std::string_view sentence, bool coaxing, bool selling, std::optional<std::size_t> before) {
+  if (const std::optional<std::size_t> own = move_for(shop, sentence)) return own;
+  if (coaxing) return move_named(shop, "plead");
+  if (before && shop.moves[*before].hold) return before;
+  return move_named(shop, selling ? "show" : "explain");
 }
 
 }  // namespace cloneface

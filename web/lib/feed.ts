@@ -3,15 +3,21 @@
 export type Product = { name: string; short: string; price: number };
 export type Shop = { name: string; filmed: boolean; products: Product[] };
 export type Chat = { id: number; name: string; text: string; mine: boolean };
+// right คือข้อที่ถูก เริ่มที่ 1 และเป็น 0 จนกว่าจะเฉลย guess คือมีคำตอบถูก ไม่ใช่แค่ถามใจ
+export type Game = { question: string; choices: string[]; counts: number[]; guess: boolean; revealed: boolean; right: number };
+export type Note = { id: number; label: string; value: string };
 export type News = {
   ready: boolean;
   notice: string;
   watching: number;
   hearts: number;
+  goal: number; // หัวใจที่ชวนกันไปให้ถึง
   crowd: boolean;
   product: number; // เริ่มที่ 1
   answering: number; // id ของข้อความที่กำลังตอบ 0 คือไม่ได้ตอบใคร
   caption: string;
+  game: Game | null;
+  note: Note | null; // ข้อมูลที่พิธีกรเพิ่งพูดถึง
   chats: Chat[]; // เก่าไปใหม่
 };
 
@@ -33,7 +39,7 @@ export async function loadShop(): Promise<Shop> {
   return response.json();
 }
 
-export async function order(name: 'say' | 'crowd' | 'enter' | 'close', text = ''): Promise<void> {
+export async function order(name: 'say' | 'crowd' | 'enter' | 'heart' | 'close', text = ''): Promise<void> {
   const response = await fetch(`/live/${name}`, { method: 'POST', body: text });
   if (response.status === 429) throw new Error('พิมพ์เร็วไปนิด รอสักครู่แล้วส่งใหม่');
   if (!response.ok) throw new Error('ส่งไม่ได้ ลองอีกครั้ง');

@@ -1,38 +1,26 @@
 #include "live_presenter/footage.h"
 
-#include <algorithm>
-#include <numeric>
+#include <cmath>
+#include <future>
 #include <opencv2/imgproc.hpp>
-#include <opencv2/video/tracking.hpp>
-#include <opencv2/videoio.hpp>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
-#include "core/text.h"
+#include "core/desktop.h"
 #include "live_face/face_tracker.h"
+#include "live_presenter/blend.h"
 
 namespace cloneface {
 namespace {
 
-constexpr std::size_t kReady = 30;  // ภาพที่อ่านรอไว้ พอให้เปิดไฟล์ตอนถัดไปทัน
-constexpr double kFlowScale = 0.5;  // หาการเคลื่อนไหวจากภาพย่อก็พอ เพราะใช้แค่เลื่อนภาพระหว่างสองภาพที่ติดกัน
+constexpr std::size_t kReady = 8;   // ภาพที่เตรียมรอไว้ มากกว่านี้ท่าจะตามเรื่องที่เพิ่งเปลี่ยนไม่ทัน
+constexpr double kExact = 1e-6;     // จังหวะตรงกับภาพที่ถ่ายมาพอดี ไม่ต้องผสม
 
 }  // namespace
 
-std::size_t Deck::draw() {
-  if (left_.empty()) {
-    left_.resize(cards_);
-    std::iota(left_.begin(), left_.end(), std::size_t{0});
-    std::shuffle(left_.begin(), left_.end(), random_);
-    if (cards_ > 1 && left_.back() == last_) std::swap(left_.front(), left_.back());
-  }
-  last_ = left_.back();
-  left_.pop_back();
-  return *last_;
-}
-
-Footage::Footage(std::vector<std::filesystem::path> films, std::filesystem::path face_model, unsigned seed)
-    : films_(std::move(films)), face_model_(std::move(face_model)), deck_(films_.size(), seed), thread_([this](std::stop_token stop) {
+Footage::Footage(Script script, std::filesystem::path face_model)
+    : script_(std::move(script)), face_model_(std::move(face_model)), thread_([this](std::stop_token stop) {
         try {
           run(stop);
         } catch (...) {
@@ -42,56 +30,76 @@ Footage::Footage(std::vector<std::filesystem::path> films, std::filesystem::path
         }
       }) {}
 
-Footage::Frame Footage::next() {
+Footage::~Footage() = default;
+
+Footage::Frame Footage::next(double when) {
   std::unique_lock lock(mutex_);
   changed_.wait(lock, [this] { return !frames_.empty() || failure_; });
   if (frames_.empty()) std::rethrow_exception(failure_);
   Frame frame = std::move(frames_.front());
   frames_.pop_front();
+  asked_ = when;
   changed_.notify_all();
   return frame;
 }
 
+bool Footage::ready() const {
+  const std::scoped_lock lock(mutex_);
+  return !frames_.empty() || failure_;
+}
+
 void Footage::run(std::stop_token stop) {
-  if (films_.empty()) throw std::invalid_argument("ไม่มีวิดีโอให้เล่น");
-  FaceTracker tracker(face_model_.string());
-  while (!stop.stop_requested()) play(deck_.draw(), tracker, stop);
+  if (script_.films.empty()) throw std::invalid_argument("ไม่มีวิดีโอให้เล่น");
+  std::vector<std::future<Reel>> reading;
+  for (const Film& film : script_.films) reading.push_back(std::async(std::launch::async, [&film, stop] { return Reel(film.file, stop); }));
+  std::vector<MovePlanner::Reel> plans;
+  std::vector<cv::Mat> spots;
+  for (std::size_t i = 0; i < reading.size(); ++i) {
+    const std::vector<cv::Mat> seen = films_.emplace_back(reading[i].get()).spots();
+    plans.push_back({static_cast<int>(seen.size()), script_.films[i].flaws});
+    spots.insert(spots.end(), seen.begin(), seen.end());
+  }
+  if (stop.stop_requested()) return;
+  MovePlanner planner(plans, clashes(spots), script_.moves);
+  tracker_ = std::make_unique<FaceTracker>(face_model_.string());
+  while (!stop.stop_requested()) {
+    const double when = due();
+    play(planner.next(when, script_.cues != nullptr ? script_.cues->ahead(when) : std::vector<Cue>()), stop);
+  }
 }
 
-// ท้ายตอนค้างไว้ใน tail_ เพื่อผสมกับหัวตอนถัดไป ท่าเดียวกันแต่แสงกับผมต่างกันเล็กน้อยจึงไม่เห็นภาพกระโดด
-void Footage::play(std::size_t film, FaceTracker& tracker, std::stop_token stop) {
-  const std::string name = narrow(films_[film].filename().wstring());
-  cv::VideoCapture video(films_[film].string(), cv::CAP_MSMF);
-  if (!video.isOpened()) throw std::runtime_error("เปิดวิดีโอ " + name + " ไม่ได้");
-  std::deque<cv::Mat> held;
-  const std::deque<cv::Mat> before = std::exchange(tail_, {});
-  std::size_t count = 0;
-  for (cv::Mat picture; !stop.stop_requested() && video.read(picture) && !picture.empty(); ++count) {
-    cv::Mat own = picture.clone();
-    if (count < before.size()) {
-      const double share = static_cast<double>(count + 1) / static_cast<double>(before.size() + 1);
-      cv::addWeighted(own, share, before[count], 1 - share, 0, own);
+double Footage::due() {
+  const std::scoped_lock lock(mutex_);
+  return (asked_ > 0 ? asked_ : now_seconds()) + kFilmBeat * static_cast<double>(frames_.size() + 1);
+}
+
+void Footage::play(const MovePlanner::Leg& leg, std::stop_token stop) {
+  for (int beat = 1; beat <= leg.beats() && !stop.stop_requested(); ++beat) {
+    MovePlanner::Place from = leg.from, to = leg.to;
+    double share = static_cast<double>(beat) / leg.beats();
+    if (leg.join) {
+      from.frame += from.way * beat;
+      to.frame -= to.way * (leg.beats() - beat);
+    } else {  // ตอนรีบ จังหวะตกระหว่างสองภาพที่ถ่ายมา
+      const double passed = share * MovePlanner::kGrid;
+      const int whole = static_cast<int>(std::ceil(passed)) - 1;
+      from.frame += from.way * whole;
+      to.frame = from.frame + from.way;
+      share = passed - whole;
     }
-    held.push_back(std::move(own));
-    if (held.size() <= kJoin) continue;
-    hand_over(std::move(held.front()), film, tracker, stop);
-    held.pop_front();
+    if (share > 1 - kExact) {
+      hand_over(films_[to.film].picture(to.frame), to, stop);
+      continue;
+    }
+    hand_over(between(films_[from.film].picture(from.frame), films_[to.film].picture(to.frame), share), share < 0.5 ? from : to, stop);
   }
-  if (!stop.stop_requested() && count < 2 * kJoin) throw std::runtime_error("วิดีโอ " + name + " สั้นเกินไป");
-  tail_ = std::move(held);
 }
 
-void Footage::hand_over(cv::Mat picture, std::size_t film, FaceTracker& tracker, std::stop_token stop) {
-  Frame frame{std::move(picture), {}, {}, film};
-  if (std::optional<FaceObservation> face = tracker.track(frame.picture)) frame.points = std::move(face->points);
-  cv::Mat small;
-  cv::resize(frame.picture, small, {}, kFlowScale, kFlowScale, cv::INTER_AREA);
-  cv::cvtColor(small, small, cv::COLOR_BGR2GRAY);
-  if (before_.size() == small.size()) {
-    static thread_local const cv::Ptr<cv::DISOpticalFlow> finder = cv::DISOpticalFlow::create(cv::DISOpticalFlow::PRESET_FAST);
-    finder->calc(before_, small, frame.flow);
-    cv::multiply(frame.flow, cv::Scalar(1.0 / small.cols, 1.0 / small.rows), frame.flow);
-  }
+void Footage::hand_over(cv::Mat picture, const MovePlanner::Place& at, std::stop_token stop) {
+  Frame frame{std::move(picture), {}, {}, at};
+  if (std::optional<FaceObservation> face = tracker_->track(frame.picture)) frame.points = std::move(face->points);
+  const cv::Mat small = small_gray(frame.picture);
+  if (before_.size() == small.size()) cv::multiply(movement(before_, small), cv::Scalar(1.0 / small.cols, 1.0 / small.rows), frame.flow);
   before_ = small;
   std::unique_lock lock(mutex_);
   changed_.wait(lock, stop, [this] { return frames_.size() < kReady; });

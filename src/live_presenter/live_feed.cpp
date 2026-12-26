@@ -37,7 +37,7 @@ constexpr int kListeners = 4;                 // คนที่เน็ตช�
 constexpr std::ptrdiff_t kMostViewers = 12, kMostPublic = 8, kMostFromOnePlace = 3;
 constexpr double kBetweenSayings = 3, kSayingWindow = 60;  // วินาที
 constexpr std::size_t kSayingsInWindow = 20;
-constexpr std::array<std::string_view, 2> kPublicOrders{"say", "enter"};
+constexpr std::array<std::string_view, 3> kPublicOrders{"say", "enter", "heart"};
 
 void require(ULONG result, const char* what) {
   if (result != NO_ERROR) throw std::runtime_error(std::format("เปิดเว็บของไลฟ์ไม่ได้: {} ({})", what, result));

@@ -1,6 +1,7 @@
 #include "live_presenter/screen.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <opencv2/core.hpp>
 #include <stdexcept>
@@ -339,7 +340,8 @@ void Screen::draw_person(const cv::Rect2f& area, float closeup, const Liveliness
   const cv::Size2f shown(area.width * scale, area.height * scale);
   const cv::Point2f middle = crop_.size > 0 ? crop_.center : cv::Point2f(picture.width / 2, picture.height / 2);
   const float left = std::clamp(middle.x + liveliness.sway.x - shown.width / 2, 0.0f, picture.width - shown.width);
-  const float top = std::clamp(middle.y + liveliness.sway.y - shown.height / 2, 0.0f, picture.height - shown.height);
+  const float level = std::clamp(middle.y + liveliness.sway.y - shown.height / 2, 0.0f, picture.height - shown.height);
+  const float top = std::lerp(level, picture.height - shown.height, liveliness.low);
   const float played = film_->moving ? arrived : 1;
   if (!has_before_) arrived = 1;
   if (arrived < 1) find_way(arrived);

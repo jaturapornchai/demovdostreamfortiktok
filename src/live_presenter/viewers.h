@@ -17,6 +17,8 @@ class Viewers {
 
   // ข้อความใหม่ถ้าถึงเวลา id ยังเป็น 0
   std::optional<Comment> next(double now);
+  // คำตอบของเกมที่มี choices ข้อ
+  Comment vote(double now, std::size_t choices);
   // จำนวนคนดูที่ค่อยๆ เปลี่ยน
   int watching(double now);
 

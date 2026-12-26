@@ -5,6 +5,7 @@
 #include <winhttp.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -18,6 +19,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
+#include <optional>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -26,11 +28,16 @@
 #include <vector>
 
 #include "core/desktop.h"
+#include "live_presenter/audience.h"
 #include "live_presenter/brain.h"
 #include "live_presenter/footage.h"
+#include "live_presenter/framing.h"
+#include "live_presenter/game.h"
 #include "live_presenter/host.h"
 #include "live_presenter/live_feed.h"
+#include "live_presenter/moves.h"
 #include "live_presenter/painter.h"
+#include "live_presenter/reel.h"
 #include "live_presenter/shop.h"
 #include "live_presenter/speech_motion.h"
 #include "live_presenter/talker.h"
@@ -174,102 +181,282 @@ void test_real_shop(const Shop& shop) {
   holds("ร้านจริง: คำตอบที่เตรียมไว้พูดได้ทุกข้อ", spoken);
 }
 
-// เรื่องที่พูดต้องเข้ากับวิดีโอที่เห็นเกือบทุกครั้ง แต่ยังต้องได้พูดครบทุกเรื่อง
-void test_next_pitch(const Shop& shop) {
-  std::vector<int> used(shop.pitches.size(), 0);
-  std::vector<std::string> films;
-  for (const Pitch& pitch : shop.pitches) {
-    if (std::ranges::find(films, pitch.film) == films.end()) films.push_back(pitch.film);
+// ท่าต้องเข้ากับเรื่องในประโยค และคำที่บังเอิญซ่อนอยู่ในคำอื่นต้องไม่หลอก
+void test_moves(const Shop& shop) {
+  const std::pair<const char*, const char*> cases[] = {
+      {"สวัสดีค่ะพี่ๆ ที่เพิ่งเข้ามา", "wave"},
+      {"กดตะกร้ามุมซ้ายล่างได้เลยน้า", "basket"},
+      {"ฝาใสเปิดได้ 2 แบบเลยค่ะ", "lid"},
+      {"หูจับข้างแก้ว ถือง่ายมาก", "handle"},
+      {"เก็บเย็นได้ราว 12 ชั่วโมงเลยนะ", "steel"},
+      {"วางในรถส่วนใหญ่ได้ค่ะ", "base"},
+      {"ใบละ 289 บาทค่ะ", "show"},
+      {"ค่าส่ง 30 บาทนะคะ", "count"},
+      {"ฝากกดหัวใจให้หนูด้วยน้า", "thanks"},
+      {"ฝากแก้วเก็บเย็นใบนี้ด้วยน้า", ""},
+      {"หนูสามารถรอได้ค่ะ", ""},
+  };
+  for (const auto& [text, wanted] : cases) {
+    const std::optional<std::size_t> move = move_for(shop, text);
+    same(std::string("ท่าของประโยค ") + text, move ? shop.moves[*move].name : "", wanted);
   }
-  Deck deck(films.size(), 3);
-  int matched = 0, said = 0;
-  for (std::size_t round = 0; round < 4 * films.size(); ++round) {
-    const std::string& film = films[deck.draw()];
-    for (int i = 0; i < 2; ++i, ++said) {
-      const std::size_t next = next_pitch(shop, used, film);
-      ++used[next];
-      matched += shop.pitches[next].film == film;
-    }
-  }
-  at_least("บทขาย: เข้ากับวิดีโอ (ส่วน)", static_cast<double>(matched) / said, 0.9);
-  at_least("บทขาย: เรื่องที่พูดน้อยสุดใน 4 รอบ", *std::ranges::min_element(used), 3);
-
-  std::ranges::fill(used, 0);
-  bool in_turn = true;
-  for (std::size_t i = 0; i < 2 * used.size(); ++i) {
-    const std::size_t next = next_pitch(shop, used, "");
-    ++used[next];
-    in_turn = in_turn && next == i % used.size();
-  }
-  holds("บทขาย: ไม่มีวิดีโอก็เรียงตามลำดับ", in_turn);
+  bool reserved = true, opened = true;
+  for (const char* name : {"read", "plead", "show", "explain"}) reserved = reserved && move_named(shop, name);
+  for (const Pitch& pitch : shop.pitches) opened = opened && move_named(shop, pitch.move);
+  const std::optional<std::size_t> handle = move_named(shop, "handle"), wave = move_named(shop, "wave");
+  const char* plain = "ใช้ได้ทุกวันเลยค่ะ";
+  holds("ท่า: ประโยคทั่วไปถือท่าของเรื่องเดิมต่อ", move_after(shop, plain, false, true, handle) == handle);
+  holds("ท่า: ไม่โบกมือค้าง", move_after(shop, plain, false, true, wave) == move_named(shop, "show"));
+  holds("ท่า: เรื่องใหม่เปลี่ยนท่า", move_after(shop, "ฝาใสเปิดได้ 2 แบบเลยค่ะ", false, true, handle) == move_named(shop, "lid"));
+  holds("ท่า: อ้อนแล้วใช้ท่าอ้อน", move_after(shop, plain, true, true, handle) == move_named(shop, "plead"));
+  holds("ท่า: มีท่าที่โปรแกรมเรียกใช้ครบ", reserved);
+  holds("ท่า: ทุกแนวการขายมีท่าเปิด", opened);
 }
 
-void test_deck() {
-  constexpr std::size_t kCards = 7;
-  Deck deck(kCards, 1);
-  bool whole = true, repeated = false;
-  std::size_t last = kCards;
-  for (int round = 0; round < 50; ++round) {
-    std::vector<int> seen(kCards, 0);
-    for (std::size_t i = 0; i < kCards; ++i) {
-      const std::size_t card = deck.draw();
-      ++seen[card];
-      repeated = repeated || card == last;
-      last = card;
-    }
-    whole = whole && std::ranges::count(seen, 1) == static_cast<std::ptrdiff_t>(kCards);
+void test_cue_sheet() {
+  CueSheet cues;
+  cues.plan({1, 10, 12});
+  cues.plan({1, 11, 14});  // เวลาจริงของท่าเดิม
+  holds("แผนท่า: ท่าเดิมต่อกันเป็นท่าเดียว", cues.ahead(0).size() == 1 && cues.ahead(0)[0].start == 10 && cues.ahead(0)[0].end == 14);
+  cues.plan({2, 14, 16});
+  cues.plan({3, 13, 15});
+  const std::vector<Cue> ahead = cues.ahead(0);
+  holds("แผนท่า: ของใหม่แทนที่วางไว้หลังจากนั้น", ahead.size() == 2 && ahead[0].end == 13 && ahead[1].move == 3);
+  holds("แผนท่า: ที่จบไปแล้วไม่ต้องไป", cues.ahead(13).size() == 1);
+  cues.clear();
+  holds("แผนท่า: ล้างได้", cues.ahead(0).empty());
+}
+
+void test_game() {
+  const std::vector<std::string> choices{"6 ชั่วโมง", "12 ชั่วโมง"};
+  const std::pair<const char*, int> cases[] = {{"1", 1}, {"ข้อ 2 ค่ะ", 2}, {"ตอบ2ครับ", 2}, {"12 ชั่วโมง", 2}, {"เอา 2 ใบ", 0}, {"3", 0}, {"12", 0}, {"ราคาเท่าไร", 0}, {"ค่ะ", 0}, {"", 0}};
+  for (const auto& [text, wanted] : cases) same(std::string("เกม: ข้อความ ") + text, std::to_string(choice_in(text, choices).value_or(0)), std::to_string(wanted));
+  GameBoard board;
+  holds("เกม: ยังไม่เปิดไม่นับ", !board.vote("แอน", "1", 5) && !board.view(5));
+  board.open({"กี่ชั่วโมง", choices, 2, "", ""}, 10, 100);
+  holds("เกม: ก่อนถามจบยังไม่ขึ้นจอ", !board.view(9) && !board.vote("แอน", "1", 9));
+  holds("เกม: นับคำตอบ ไม่นับคำถามอื่น", board.vote("แอน", "1", 11) && board.vote("บีม", "2", 12) && !board.vote("ต้น", "ส่งฟรีไหม", 13));
+  board.vote("แอน", "ข้อ 2", 14);
+  const auto open = board.view(15);
+  holds("เกม: เปลี่ยนใจได้ คนละหนึ่งเสียง", open && open->counts == std::vector<int>{0, 2} && !open->revealed && board.votes().size() == 2);
+  board.reveal(20, 34);
+  holds("เกม: เฉลยแล้วไม่รับเพิ่ม", !board.vote("ต้น", "1", 21) && board.view(21)->revealed);
+  holds("เกม: ผลหายไปเมื่อครบเวลา", !board.view(35));
+  board.open({"กี่ชั่วโมง", choices, 2, "", ""}, 40, 100);
+  board.vote("แอน", "1", 41);
+  board.close();
+  holds("เกม: เลิกกลางคันแล้วหายไปทันที", !board.view(42) && !board.vote("แอน", "1", 42) && board.votes().empty());
+}
+
+void test_audience() {
+  Audience audience;
+  const auto is = [&](bool looking, bool watching) { return audience.looking() == looking && audience.watching() == watching; };
+  audience.follow(0, 0, 100);
+  holds("คนดู: ยังไม่มีใครมา พัก", is(false, false));
+  audience.follow(1, 1, 101);
+  holds("คนดู: เปิดหน้าเข้ามา วาดทันทีแต่ยังไม่พูด", is(true, false));
+  audience.follow(1, 1, 102 + Audience::kDoor);
+  holds("คนดู: เปิดหน้าทิ้งไว้ไม่กดเข้าดู พัก", is(false, false));
+  audience.enter();
+  audience.follow(1, 1, 103 + Audience::kDoor);
+  holds("คนดู: กดเข้าดูแล้วเริ่มทันที", is(true, true));
+  audience.follow(1, 1, 9000);
+  holds("คนดู: ดูนานแค่ไหนก็ไม่พัก", is(true, true));
+  audience.follow(0, 1, 9001);
+  holds("คนดู: ออกหมดแล้วพักทันที", is(false, false));
+  audience.follow(1, 2, 9002);
+  holds("คนดู: คนใหม่ต้องกดเข้าดูเอง", is(true, false));
+  Audience gone;
+  gone.follow(0, 0, 100);
+  holds("คนดู: ยังไม่มีใครมา ไม่ต้องโหลดโมเดล", !gone.needed());
+  gone.follow(1, 1, 101);
+  holds("คนดู: เปิดหน้าเข้ามา เริ่มโหลดทันที", gone.needed());
+  gone.follow(0, 1, 100 + Audience::kLinger);
+  holds("คนดู: เพิ่งออก เก็บโมเดลไว้ก่อน", gone.needed());
+  gone.follow(0, 1, 102 + Audience::kLinger);
+  holds("คนดู: ออกไปนานแล้ว คืนหน่วยความจำ", !gone.needed());
+  gone.follow(0, 1, 103 + Audience::kLinger);
+  holds("คนดู: ไม่มีใครกลับมา ไม่โหลดซ้ำ", !gone.needed());
+}
+
+// ทุกอย่างที่เจ้าของร้านเขียนไว้ต้องอ่านออกเสียงได้และตรงกับข้อมูลสินค้า
+void test_real_games(const Shop& shop) {
+  const Censor censor(shop);
+  bool readable = true, honest = true;
+  for (const Game& game : shop.games) {
+    readable = readable && is_readable(game.ask, shop.spoken) && is_readable(game.reveal, shop.spoken);
+    honest = honest && censor.allows(game.reveal, "") && (game.right == 0 || game.reveal.find("ข้อ " + std::to_string(game.right)) != std::string::npos);
   }
-  holds("ลำดับวิดีโอ: ครบทุกตอนก่อนเริ่มใหม่", whole);
-  holds("ลำดับวิดีโอ: ไม่เล่นตอนเดิมติดกัน", !repeated);
+  holds("เกมของร้าน: อ่านออกเสียงได้ทั้งหมด", readable && !shop.games.empty());
+  holds("เกมของร้าน: คำเฉลยตรงกับข้อที่ถูกและข้อมูลร้าน", honest);
+  bool noted = !shop.notes.empty();
+  for (const Note& note : shop.notes) noted = noted && censor.allows(note.label + " " + note.value, "");
+  holds("ป้ายข้อมูล: เลขทุกตัวมาจากข้อมูลร้าน", noted);
+  same("ป้ายข้อมูล: ขึ้นตามเรื่องที่พูด", note_for(shop, "เก็บเย็นได้ราว 12 ชั่วโมงเลยนะ")->value, "12 ชั่วโมง");
+  holds("ป้ายข้อมูล: ประโยคทั่วไปไม่มีป้าย", note_for(shop, "แก้วเก็บเย็นใบนี้น่ารักนะ") == nullptr);
+}
+
+// กล้องต้องเลื่อนช้าจนไม่เห็นเป็นหัวใหญ่ขึ้นเล็กลง
+void test_framing() {
+  Framing framing;
+  double fastest = 0, jerk = 0, before = Framing::kWide.closeup, speed = 0;
+  float most = 0;
+  for (double now = 100; now < 160; now += 1.0 / 60) {
+    const bool close = static_cast<int>(now) % 2 == 0;  // คำพูดเปลี่ยนเรื่องทุกวินาที
+    const Framing::Shot shot = framing.follow(close ? Framing::kHands : Framing::kWide, now);
+    const double moved = (shot.closeup - before) * 60;
+    fastest = std::max(fastest, std::abs(moved));
+    jerk = std::max(jerk, std::abs(moved - speed));
+    speed = moved;
+    before = shot.closeup;
+    most = std::max(most, shot.closeup);
+  }
+  at_most("กล้อง: ขยายเร็วสุดต่อวินาที", fastest, 0.09);
+  at_most("กล้อง: ความเร็วไม่เปลี่ยนกะทันหัน", jerk, 0.01);
+  at_most("กล้อง: ไม่เลยเป้า", most, Framing::kHands.closeup + 0.001);
+  at_least("กล้อง: เข้าใกล้จริง", most, 1.12);
+}
+
+// สองตอนที่เดินผ่านท่าเดียวกันสวนทางกัน
+void test_planner() {
+  constexpr int kSpots = 100, kGrid = MovePlanner::kGrid;
+  const Flaw flaw{200, 220};
+  const std::vector<MovePlanner::Reel> reels{{kSpots, {flaw}}, {kSpots, {}}};
+  cv::Mat clashes(2 * kSpots, 2 * kSpots, CV_32F);
+  const auto pose = [](int spot) { return spot < kSpots ? spot : 2 * kSpots - spot; };
+  for (int i = 0; i < clashes.rows; ++i) {
+    for (int j = 0; j < clashes.cols; ++j) clashes.at<float>(i, j) = 13.0f * static_cast<float>(std::abs(pose(i) - pose(j)));
+  }
+  const std::vector<Move> moves{{"ต้น", {}, {{0, 0, 60}}, true}, {"ปลาย", {}, {{0, 320, 380}}}, {"ไม่ได้ถ่าย", {}, {}}};
+  MovePlanner planner(reels, clashes, moves);
+  bool clean = true, whole = true, resting = true, kept = true, calm = true;
+  double when = 0;
+  MovePlanner::Place last{0, 0, 1};
+  const auto play = [&](double until, const std::vector<Cue>& cues, auto&& each) {
+    while (when < until) {
+      const MovePlanner::Leg leg = planner.next(when, cues);
+      whole = whole && leg.from.film == last.film && leg.from.frame == last.frame && leg.from.way == last.way;
+      for (const MovePlanner::Place& at : {leg.from, leg.to}) clean = clean && !(at.film == 0 && at.frame >= flaw.first && at.frame <= flaw.last);
+      if (!leg.join) whole = whole && leg.to.film == leg.from.film && leg.to.frame == leg.from.frame + leg.from.way * kGrid;
+      last = leg.to;
+      when += leg.beats() * kFilmBeat;
+      calm = calm && (!cues.empty() || !leg.hurry);
+      each(leg.to);
+    }
+  };
+  play(60, {}, [&](const MovePlanner::Place& at) { resting = resting && shows(moves[0], at.film, at.frame); });
+  const double away = planner.away(1);
+  at_most("ทางเดินท่า: รู้ว่าไกลแค่ไหน (วินาที)", away, 25);
+  const Cue cue{1, when + away + 5, when + away + 15};
+  double reached = 0;
+  play(cue.end, {cue}, [&](const MovePlanner::Place& at) {
+    if (reached == 0 && shows(moves[1], at.film, at.frame)) reached = when;
+    if (reached > 0) kept = kept && shows(moves[1], at.film, at.frame);
+  });
+  at_most("ทางเดินท่า: ถึงตรงเวลาที่วางไว้ (วินาที)", std::abs(reached - cue.start), 0.6);
+  holds("ทางเดินท่า: อยู่ท่านั้นจนจบ", kept && reached > 0);
+  play(when + 40, {{2, when, when + 40}}, [](const MovePlanner::Place&) {});
+  holds("ทางเดินท่า: ท่าที่ไม่ได้ถ่ายไว้ให้กลับไปท่าพัก", shows(moves[0], last.film, last.frame));
+  holds("ทางเดินท่า: พักแล้วอยู่ในท่าพัก", resting);
+  holds("ทางเดินท่า: ไม่มีเรื่องรออยู่ก็ไม่รีบ", calm);
+  holds("ทางเดินท่า: ไม่ผ่านภาพเพี้ยน", clean);
+  holds("ทางเดินท่า: ต่อกันสนิททุกช่วง", whole);
 }
 
 // วิดีโอเล็กที่ภาพนิ่งเลื่อนไปแล้วกลับมาที่เดิม รู้แน่ว่าแต่ละภาพเลื่อนเท่าไร
 constexpr int kFilmFrames = 60;
 double slide(int frame) { return 8 * (1 - std::cos(2 * 3.14159265 * frame / (kFilmFrames - 1))); }
 
-std::vector<fs::path> make_films(const fs::path& folder, const cv::Mat& still) {
+std::vector<Film> make_films(const fs::path& folder, const cv::Mat& picture) {
+  cv::Mat still;
+  cv::resize(picture, still, {512, 896}, 0, 0, cv::INTER_AREA);  // เท่าวิดีโอจริง
   fs::create_directories(folder);
-  std::vector<fs::path> files;
+  std::vector<Film> films;
   for (const cv::Point2d way : {cv::Point2d(1, 0), cv::Point2d(0, 1)}) {
-    files.push_back(folder / (way.x > 0 ? "side.mp4" : "down.mp4"));
-    cv::VideoWriter video(files.back().string(), cv::CAP_MSMF, cv::VideoWriter::fourcc('H', '2', '6', '4'), 24, still.size());
+    const std::string name = way.x > 0 ? "side" : "down";
+    films.push_back({name, folder / (name + ".mp4"), {}});
+    cv::VideoWriter video(films.back().file.string(), cv::CAP_MSMF, cv::VideoWriter::fourcc('H', '2', '6', '4'), 24, still.size());
     if (!video.isOpened()) throw std::runtime_error("เขียนวิดีโอทดสอบไม่ได้");
     for (int i = 0; i < kFilmFrames; ++i) {
       const cv::Matx23d move(1, 0, way.x * slide(i), 0, 1, way.y * slide(i));
-      cv::Mat picture;
-      cv::warpAffine(still, picture, move, still.size(), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
-      video.write(picture);
+      cv::Mat moved;
+      cv::warpAffine(still, moved, move, still.size(), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+      video.write(moved);
     }
   }
-  return files;
+  return films;
 }
 
-void test_footage(const fs::path& root, const std::vector<fs::path>& films) {
-  Footage footage(films, root / "models/mediapipe/face_landmarker.task", 1);
-  constexpr int kLength = kFilmFrames - static_cast<int>(Footage::kJoin);
-  bool swapped = true, faces = true;
-  double jump = 0, wrong = 0;
-  cv::Mat before;
-  std::size_t film = films.size();
-  for (int i = 0; i < 4 * kLength; ++i) {
-    const Footage::Frame frame = footage.next();
-    if (i % kLength == 0) swapped = swapped && frame.film != std::exchange(film, frame.film);
-    swapped = swapped && frame.film == film;
-    faces = faces && !frame.points.empty();
-    if (!before.empty()) jump = std::max(jump, cv::norm(frame.picture, before, cv::NORM_L1) / static_cast<double>(3 * before.total()));
-    const int at = i % kLength;
-    if (at > static_cast<int>(Footage::kJoin)) {
-      const cv::Rect face(frame.flow.cols / 4, frame.flow.rows / 6, frame.flow.cols / 2, frame.flow.rows / 3);
-      const cv::Scalar moved = cv::mean(frame.flow(face));
-      const double seen = film == 0 ? moved[0] * frame.picture.cols : moved[1] * frame.picture.rows;
-      wrong = std::max(wrong, std::abs(seen - (slide(at) - slide(at - 1))));
+// แกะวิดีโอครั้งเดียว ครั้งต่อไปอ่านจากไฟล์ที่เก็บไว้ เว้นแต่วิดีโอเปลี่ยนหรือไฟล์เสีย
+void test_reel(const fs::path& film) {
+  const fs::path kept = fs::path(film).replace_extension(".reel");
+  const auto pictures = [&film] { return Reel(film, {}).pictures(); };
+  const int count = pictures();
+  const auto written = fs::last_write_time(kept);
+  {
+    Reel reel(film, {});
+    holds("แกะวิดีโอ: ครั้งต่อไปใช้ไฟล์เดิม", fs::last_write_time(kept) == written && reel.pictures() == count);
+    holds("แกะวิดีโอ: มีภาพย่อครบทุกจุด", static_cast<int>(reel.spots().size()) == (count + MovePlanner::kGrid - 1) / MovePlanner::kGrid);
+    cv::VideoCapture video(film.string(), cv::CAP_MSMF);
+    double wrong = 0;
+    int read = 0;
+    for (cv::Mat picture; video.read(picture) && !picture.empty(); ++read) {
+      if (read < count) wrong = std::max(wrong, cv::norm(reel.picture(read), picture, cv::NORM_L1) / static_cast<double>(3 * picture.total()));
     }
-    before = frame.picture;
+    holds("แกะวิดีโอ: ได้ครบทุกภาพ", count > 0 && count == read);
+    at_most("แกะวิดีโอ: ภาพเหมือนต้นฉบับ (ระดับสี)", wrong, 2);
   }
-  holds("วิดีโอ: สลับตอนครบความยาว", swapped);
+  const auto size = fs::file_size(kept);
+  fs::resize_file(kept, size / 2);
+  holds("แกะวิดีโอ: ไฟล์ขาดกลางทางก็แกะใหม่", pictures() == count && fs::file_size(kept) == size);
+  const auto before = fs::last_write_time(kept);
+  fs::last_write_time(film, fs::last_write_time(film) + std::chrono::seconds(2));
+  holds("แกะวิดีโอ: วิดีโอเปลี่ยนก็แกะใหม่", pictures() == count && fs::last_write_time(kept) != before);
+}
+
+// ท่าที่ขอสลับกันไปมาระหว่างสองตอน ภาพต้องไปถึงและไม่กระโดดตอนข้าม
+void test_footage(const fs::path& root, const std::vector<Film>& films) {
+  const std::vector<Move> moves{{"ข้าง", {}, {{0, 24, 36}}}, {"ล่าง", {}, {{1, 24, 36}}}};
+  CueSheet cues;
+  Footage footage({films, moves, &cues}, root / "models/mediapipe/face_landmarker.task");
+  constexpr double kEach = 5;
+  constexpr int kTurns = 6;
+  constexpr std::size_t kJoin = MovePlanner::kJoin;
+  bool faces = true;
+  int reached = 0, compared = 0;
+  double jump = 0, wrong = 0, when = now_seconds();
+  cv::Mat before;
+  std::optional<MovePlanner::Place> last;
+  std::vector<double> errors;  // ของช่วงที่เลขภาพขยับทีละหนึ่งไปทางเดียว
+  for (int turn = 0; turn < kTurns; ++turn) {
+    const std::size_t move = static_cast<std::size_t>(turn % 2);
+    cues.plan({move, when, when + kEach});
+    bool seen = false;
+    for (const double end = when + kEach; when < end; when += kFilmBeat) {
+      const Footage::Frame frame = footage.next(when);
+      faces = faces && !frame.points.empty();
+      seen = seen || shows(moves[move], frame.at.film, frame.at.frame);
+      if (!before.empty()) jump = std::max(jump, cv::norm(frame.picture, before, cv::NORM_L1) / static_cast<double>(3 * before.total()));
+      const bool plain = last && last->film == frame.at.film && last->way == frame.at.way && frame.at.frame == last->frame + last->way;
+      if (!plain) errors.clear();
+      if (plain) {
+        const cv::Rect face(frame.flow.cols / 4, frame.flow.rows / 6, frame.flow.cols / 2, frame.flow.rows / 3);
+        const cv::Scalar moved = cv::mean(frame.flow(face));
+        const double slid = frame.at.film == 0 ? moved[0] * frame.picture.cols : moved[1] * frame.picture.rows;
+        errors.push_back(std::abs(slid - (slide(frame.at.frame) - slide(last->frame))));
+        // ต้นกับปลายช่วงอาจกำลังผสมสองทางอยู่ เลขภาพจึงไม่ได้บอกว่าภาพเลื่อนเท่าไร
+        if (errors.size() > 2 * kJoin) wrong = std::max(wrong, errors[errors.size() - 1 - kJoin]), ++compared;
+      }
+      last = frame.at;
+      before = frame.picture;
+    }
+    reached += seen;
+  }
+  at_least("วิดีโอ: ไปถึงท่าที่ขอ (ครั้ง)", reached, kTurns);
   holds("วิดีโอ: เห็นหน้าทุกภาพ", faces);
-  at_most("วิดีโอ: รอยต่อไม่กระโดด (ระดับสีต่อภาพ)", jump, 6);
+  at_most("วิดีโอ: รอยต่อไม่กระโดด (ระดับสีต่อภาพ)", jump, 8);
   at_most("วิดีโอ: รู้ว่าภาพเลื่อนเท่าไร (จุดภาพ)", wrong, 0.35);
+  at_least("วิดีโอ: ได้เทียบการเลื่อน (ภาพ)", compared, 50);
 }
 
 // เสียงต้นแบบ WAV 16 บิตช่องเดียว แปลงเป็น 16 kHz
@@ -364,6 +551,9 @@ void test_viewers(const fs::path& root, const Shop& real) {
   at_least("คนดูจำลอง: ข้อความใน 10 นาที", static_cast<double>(seen.size()), 30);
   at_most("คนดูจำลอง: ข้อความใน 10 นาที", static_cast<double>(seen.size()), 200);
   at_least("คนดูจำลอง: จำนวนคนดู", fewest, 1);
+  bool counted = true;
+  for (int i = 0; i < 50; ++i) counted = counted && choice_in(viewers.vote(700, 2).text, {"ก", "ข"});
+  holds("คนดูจำลอง: ทายเกมเป็นเลขข้อ", counted);
   bool repeated = false;
   for (std::size_t i = 1; i < seen.size(); ++i) repeated |= seen[i].text == seen[i - 1].text || seen[i].name == seen[i - 1].name;
   holds("คนดูจำลอง: ไม่ถามซ้ำติดกัน", !repeated);
@@ -498,6 +688,7 @@ void test_public_door() {
   const auto post = [&](int port, const wchar_t* path, const std::wstring& origin, const std::wstring& through) { return Visit(port, L"POST", path, origin, "ก", through).status(); };
   same("คนดูทั่วไป: เห็นหน้าเว็บ", Visit(kDoor, L"GET", L"/", L"", "", ann).read(100), "หน้าไลฟ์");
   holds("คนดูทั่วไป: ปิดไลฟ์ไม่ได้", post(kDoor, L"/live/close", site, ann) == 403);
+  holds("คนดูทั่วไป: กดหัวใจได้", post(kDoor, L"/live/heart", site, L"198.51.100.99") == 204 && feed.take_orders().size() == 1);
   holds("คนดูทั่วไป: ปิดคนดูจำลองไม่ได้", post(kDoor, L"/live/crowd", site, ann) == 403);
   holds("คนดูทั่วไป: อ้างว่ามาจากเครื่องนี้ไม่ได้", post(kDoor, L"/live/close", home, L"") == 403);
   holds("คนดูทั่วไป: เข้าทางเจ้าของไม่ได้", post(kPort, L"/live/say", site, ann) == 403);
@@ -593,14 +784,21 @@ void test_speaker() {
 }
 
 // ภาพที่วาดล่วงหน้าต้องห่างเท่ากันและพร้อมก่อนถูกหยิบ
-void test_painter(const std::string& name, const fs::path& root, const Shop& shop, const std::vector<fs::path>& films) {
-  Painter painter(root / "models", {shop.host_picture}, [](double) { return Acting::Pose{{}, {}, false}; }, films);
+void test_painter(const std::string& name, const fs::path& root, const Shop& shop, const std::vector<Film>& films) {
+  Painter painter(root / "models", {shop.host_picture}, [](double) { return Acting::Pose{{}, {}, false}; }, {films, {}, nullptr});
+  painter.rest(true);  // ยังไม่มีใครดู
   painter.choose(0);
   const double limit = now_seconds() + 60;
   while (painter.state() != Painter::State::kActing && now_seconds() < limit) {
     painter.check();
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
+  holds(name + ": เตรียมพร้อมแม้ยังไม่มีใครดู", painter.state() == Painter::State::kActing);
+  std::this_thread::sleep_for(std::chrono::seconds(1));
+  while (painter.take(now_seconds() + 10)) std::this_thread::sleep_for(std::chrono::milliseconds(200));  // ภาพที่วาดค้างอยู่ตอนพัก
+  std::this_thread::sleep_for(std::chrono::seconds(1));
+  holds(name + ": ไม่มีใครดูก็ไม่วาด", !painter.take(now_seconds() + 10));
+  painter.rest(false);
   constexpr double kSeconds = 4;
   const double start = now_seconds() + 1;
   double last = 0, uneven = 0, late = 0;
@@ -610,7 +808,7 @@ void test_painter(const std::string& name, const fs::path& root, const Shop& sho
     const double now = now_seconds(), when = now + Painter::kReady;
     if (const std::optional<Painter::Frame> frame = painter.take(when); frame && now > start) {
       if (count++ > 0) uneven = std::max(uneven, std::abs(frame->seconds - last - Painter::kBeat));
-      filmed += frame->film.has_value();
+      filmed += frame->filmed.has_value();
       late = std::max(late, when - frame->seconds);
       last = frame->seconds;
     }
@@ -619,7 +817,7 @@ void test_painter(const std::string& name, const fs::path& root, const Shop& sho
   at_least(name + ": จำนวนภาพ", count, kSeconds / Painter::kBeat - 2);
   at_most(name + ": ภาพห่างเท่ากัน (วิ)", uneven, 1e-6);
   at_most(name + ": ภาพมาทันเวลา (วิ)", late, 0.03);
-  holds(name + ": บอกตอนของวิดีโอถูก", filmed == (films.empty() ? 0 : count));
+  holds(name + ": บอกภาพของวิดีโอที่ใช้", filmed == (films.empty() ? 0 : count));
 }
 
 // ไม่ได้พูดอยู่ก็ต้องกะพริบตาและขยับ แต่ไม่กระตุก
@@ -705,8 +903,13 @@ int main(int argc, char** argv) try {
   test_stream();
   test_shop(shop);
   test_real_shop(real);
-  test_next_pitch(real);
-  test_deck();
+  test_moves(real);
+  test_cue_sheet();
+  test_planner();
+  test_game();
+  test_real_games(real);
+  test_audience();
+  test_framing();
   test_reading();
   test_viewers(root, real);
   test_live_feed();
@@ -719,7 +922,8 @@ int main(int argc, char** argv) try {
   test_outlet();
   test_speech(root);
   test_painter("วาดล่วงหน้า", root, shop, {});
-  const std::vector<fs::path> films = make_films(root / "build/films", cv::imread(shop.host_picture.string()));
+  const std::vector<Film> films = make_films(root / "build/films", cv::imread(shop.host_picture.string()));
+  test_reel(films.front().file);
   test_footage(root, films);
   test_painter("วาดทับวิดีโอ", root, shop, films);
   std::printf("ไม่ผ่านรวม %d ข้อ\n", failures);

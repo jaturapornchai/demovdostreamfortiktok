@@ -35,8 +35,8 @@ void ride(Acting::Pose& pose) {
 
 }  // namespace
 
-Painter::Painter(std::filesystem::path models, std::vector<std::filesystem::path> people, PoseSource source, std::vector<std::filesystem::path> films)
-    : models_(std::move(models)), people_(std::move(people)), source_(std::move(source)), films_(std::move(films)), thread_([this](std::stop_token stop) {
+Painter::Painter(std::filesystem::path models, std::vector<std::filesystem::path> people, PoseSource source, Footage::Script footage)
+    : models_(std::move(models)), people_(std::move(people)), source_(std::move(source)), footage_(std::move(footage)), thread_([this](std::stop_token stop) {
         try {
           run(stop);
         } catch (...) {
@@ -93,6 +93,11 @@ Painter::State Painter::state() const {
   return state_;
 }
 
+bool Painter::settled() const {
+  const std::scoped_lock lock(mutex_);
+  return settled_;
+}
+
 std::string Painter::trouble() const {
   const std::scoped_lock lock(mutex_);
   return trouble_;
@@ -128,6 +133,7 @@ std::shared_ptr<const FineSkin> Painter::load(std::size_t person, FaceTracker& t
   trouble_ = picture.empty() ? "เปิดภาพ " + narrow(file.filename().wstring()) + " ไม่ได้"
              : !face         ? "ไม่พบหน้าคนในภาพ " + narrow(file.filename().wstring())
                              : "";
+  settled_ = true;
   return skin;
 }
 
@@ -138,9 +144,9 @@ void Painter::run(std::stop_token stop) {
   const std::filesystem::path face_model = models_ / "mediapipe" / "face_landmarker.task";
   FaceTracker tracker(face_model.string());
   std::optional<Footage> footage;
-  if (source_ && !films_.empty()) footage.emplace(films_, face_model);
-  const auto prepare = [&] {
-    Shot shot{footage->next(), {}};
+  if (source_ && !footage_.films.empty()) footage.emplace(footage_, face_model);
+  const auto prepare = [&](double when) {
+    Shot shot{footage->next(when), {}};
     if (!shot.frame.points.empty()) shot.look = portrait.look_at(shot.frame.picture, shot.frame.points, reader);
     return shot;
   };
@@ -152,18 +158,21 @@ void Painter::run(std::stop_token stop) {
   std::future<double> finishing;  // หาจุดบนหน้าที่วาดแล้วส่งออก ทำพร้อมกับวาดภาพถัดไป ท้ายสุดจึงจบก่อนของอื่นถูกทำลาย
   double seconds = 0;   // ของ Cue ล่าสุด หรือของภาพถัดไปเมื่อมี PoseSource
   bool rested = false;  // ภาพล่าสุดคือภาพนิ่ง ไม่ต้องวาดซ้ำ
+  bool ready = false;   // มีคนและวิดีโอให้วาดแล้ว ถ้าวาดก่อนวิดีโอพร้อม เวลาที่รอจะถูกนับเป็นเวลาวาด
   while (!stop.stop_requested()) {
+    ready = ready || (skin && (!footage || footage->ready()));
     Request request;
     {
       std::unique_lock lock(mutex_);
-      if (skin || !source_) state_ = !source_ && acting.calibrating() ? State::kCalibrating : State::kActing;
-      const std::chrono::duration<double> rest = source_ && skin ? std::chrono::duration<double>(std::max(0.0, seconds - kAhead - now_seconds())) : kIdle;
+      if (ready || !source_) state_ = !source_ && acting.calibrating() ? State::kCalibrating : State::kActing;
+      const std::chrono::duration<double> rest = source_ && ready ? std::chrono::duration<double>(std::max(0.0, seconds - kAhead - now_seconds())) : kIdle;
       changed_.wait_for(lock, stop, rest, [&] { return request_.any(); });
-      if (source_ && skin) {
+      if (source_ && ready) {
         const std::chrono::duration<double> spare(std::max(0.0, seconds - kReady - took - now_seconds()));
         changed_.wait_for(lock, stop, spare, [&] { return !yielding_ || request_.any(); });
       }
-      if (skin) changed_.wait(lock, stop, [&] { return !resting_ || request_.any(); });
+      // ยังไม่มีใครดูก็ต้องเตรียมให้เสร็จก่อนพัก คนแรกที่เข้ามาจะได้ไม่ต้องรอ
+      if (source_ ? ready : skin != nullptr) changed_.wait(lock, stop, [&] { return !resting_ || request_.any(); });
       if (stop.stop_requested()) return;
       request = std::exchange(request_, {});
     }
@@ -183,17 +192,17 @@ void Painter::run(std::stop_token stop) {
         acting.observe(seen, request.cue->calm, seconds);
       }
     }
-    if (!skin) continue;
+    if (!skin || (footage && !ready)) continue;
     const double before = now_seconds();
     if (source_) seconds = std::max(seconds, before + std::min(took + kReady, kAhead));  // ตามไม่ทันแล้ว ข้ามไปวาดภาพที่ยังทันเวลา
     Acting::Pose pose = source_ ? source_(seconds) : acting.pose(before);
     Footage::Frame shot;
     if (footage) {
-      Shot ready = upcoming.valid() ? upcoming.get() : prepare();
-      upcoming = std::async(std::launch::async, prepare);
-      shot = std::move(ready.frame);
+      Shot taken = upcoming.valid() ? upcoming.get() : prepare(seconds);
+      upcoming = std::async(std::launch::async, prepare, seconds + kBeat);
+      shot = std::move(taken.frame);
       ride(pose);
-      if (!shot.points.empty()) portrait.set_pose(std::move(ready.look));
+      if (!shot.points.empty()) portrait.set_pose(std::move(taken.look));
     }
     if (pose.resting && rested) continue;
     rested = pose.resting;
@@ -203,7 +212,7 @@ void Painter::run(std::stop_token stop) {
     finishing = std::async(std::launch::async, [this, &tracker, image, crop = portrait.crop(), skin, person, seconds, before, paint_ms, shot] {
       const std::optional<FaceObservation> seen = image.empty() || skin->points.empty() ? std::nullopt : tracker.track(image);
       publish({{image, crop, skin, seen ? skin_points(seen->points, image.size()) : std::vector<cv::Point2f>(), shot.picture, shot.flow}, person, seconds, paint_ms,
-               shot.picture.empty() ? std::nullopt : std::optional(shot.film)});
+               shot.picture.empty() ? std::nullopt : std::optional(shot.at)});
       return now_seconds() - before;
     });
     if (source_) seconds += kBeat;

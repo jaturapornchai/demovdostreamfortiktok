@@ -155,11 +155,16 @@ add_custom_target(neural_runtime COMMAND ${CMAKE_COMMAND} -E copy_if_different
 
 add_library(cloneface_presenter STATIC
   src/live_presenter/acting.cpp
+  src/live_presenter/audience.cpp
   src/live_presenter/brain.cpp
+  src/live_presenter/framing.cpp
   src/live_presenter/canvas.cpp
   src/live_presenter/face_crop.cpp
   src/live_presenter/fine_skin.cpp
+  src/live_presenter/blend.cpp
   src/live_presenter/footage.cpp
+  src/live_presenter/moves.cpp
+  src/live_presenter/game.cpp
   src/live_presenter/gaze.cpp
   src/live_presenter/helper_process.cpp
   src/live_presenter/host.cpp
@@ -170,6 +175,7 @@ add_library(cloneface_presenter STATIC
   src/live_presenter/page.cpp
   src/live_presenter/painter.cpp
   src/live_presenter/portrait.cpp
+  src/live_presenter/reel.cpp
   src/live_presenter/screen.cpp
   src/live_presenter/script.cpp
   src/live_presenter/shop.cpp

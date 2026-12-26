@@ -5,6 +5,7 @@ type Props = {
   shop: Shop;
   watching: number;
   hearts: number;
+  goal: number;
   following: boolean;
   owner: boolean;
   crowd: boolean;
@@ -18,7 +19,7 @@ type Props = {
 // ย่อเลขหลักหมื่นขึ้นไปแบบแอปไลฟ์ เช่น 25.3K
 const counted = (count: number) => (count < 10000 ? String(count) : `${(count / 1000).toFixed(1)}K`);
 
-export function TopBar({ shop, watching, hearts, following, owner, crowd, captions, onFollow, onCrowd, onCaptions, onClose }: Props) {
+export function TopBar({ shop, watching, hearts, goal, following, owner, crowd, captions, onFollow, onCrowd, onCaptions, onClose }: Props) {
   return (
     <header className="top">
       <div className="row">
@@ -29,6 +30,7 @@ export function TopBar({ shop, watching, hearts, following, owner, crowd, captio
             <span className="likes">
               <Icon name="heart" />
               {counted(hearts)}
+              {goal > 0 && `/${counted(goal)}`}
             </span>
           </div>
           <button className={following ? 'follow done' : 'follow'} aria-pressed={following} onClick={onFollow}>

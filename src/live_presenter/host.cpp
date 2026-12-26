@@ -18,7 +18,18 @@ constexpr std::size_t kRemembered = 12;       // ข้อความในบ�
 constexpr std::size_t kMostWaiting = 6;       // คำถามที่รอได้พร้อมกัน
 constexpr double kOldQuestion = 45, kOldChatter = 20;  // วินาที นานกว่านี้คนถามไปแล้ว
 constexpr double kGettingReady = 2.5;         // วินาที คิดกับสร้างเสียงประโยคแรกของรอบขายใช้ราวนี้ จึงเริ่มก่อนประโยคเดิมจบ
+constexpr double kLettersPerSecond = 14;      // ความเร็วที่พิธีกรพูด ใช้กะเวลาก่อนได้เสียงจริง
+constexpr double kOpening = 3;                // วินาที ประโยคแรกที่ยังไม่รู้ว่าจะพูดอะไรยาวราวนี้
 constexpr double kChatterAnswered = 0.4;      // ทักทายทุกคนจะไม่ได้ขายของ
+constexpr double kFirstGame = 25, kBetweenGames = 60;  // วินาที
+constexpr double kGuessing = 13, kResult = 14;         // วินาทีที่ให้พิมพ์ทาย และที่ผลค้างบนจอ
+constexpr double kForgotten = 120;                     // วินาที เกมที่เฉลยไม่ได้สักทีหายไปเอง
+constexpr std::size_t kNamed = 3;                      // เรียกชื่อคนทายกี่คน
+
+// เปิดและปิดเรื่องไม่ซ้ำแบบเดิม จำนวนไม่เท่ากัน คู่เดิมจึงวนมานานๆ ครั้ง
+constexpr std::array<std::string_view, 5> kHooks{
+    "เปิดด้วยคำถามที่คนดูต้องพยักหน้าตาม", "เปิดด้วยเหตุการณ์ใกล้ตัวที่คนดูเคยเจอ", "เปิดด้วยมุกสั้นๆ", "เปิดด้วยเสียงตกใจเหมือนเพิ่งนึกเรื่องสำคัญออก", "เปิดเหมือนกระซิบบอกความลับ"};
+constexpr std::array<std::string_view, 3> kEndings{"ประโยคสุดท้ายอ้อนให้ซื้อ", "ประโยคสุดท้ายถามคนดูเรื่องของเขาเองหนึ่งข้อที่ตอบง่ายๆ ในแชท", "ประโยคสุดท้ายแซวคนที่ดูเงียบๆ อย่างน่ารัก"};
 
 bool starts_with_any(std::string_view text, std::initializer_list<std::string_view> words) {
   return std::any_of(words.begin(), words.end(), [text](std::string_view word) { return text.starts_with(word); });
@@ -29,6 +40,8 @@ bool has_any(std::string_view text, std::initializer_list<std::string_view> word
 
 // ชื่อที่มีคำนำหน้าอยู่แล้วไม่ต้องเรียกคุณซ้ำ
 std::string called(const std::string& name) { return starts_with_any(name, {"คุณ", "พี่", "ป้า", "น้า", "ลุง", "ครู", "ช่าง", "แม่"}) ? name : "คุณ" + name; }
+
+double seconds_to_say(std::string_view text) { return static_cast<double>(letters_in(text)) / kLettersPerSecond; }
 
 bool is_question(std::string_view text) {
   return has_any(text, {"ไหม", "มั้ย", "มั๊ย", "หรือเปล่า", "รึเปล่า", "ป่ะ", "ปะ", "เท่าไ", "กี่", "ยังไง", "อะไร", "ไหน", "เมื่อไ", "ทำไม", "?", "คะ", "ดี"});
@@ -124,8 +137,8 @@ class Host::Thought {
   std::future<void> work_;  // ท้ายสุด จึงจบก่อนของอื่นถูกทำลาย
 };
 
-Host::Host(const Shop& shop, Files files, Speaker& speaker, Talker& talker)
-    : shop_(shop), censor_(shop), files_(std::move(files)), speaker_(speaker), talker_(talker),
+Host::Host(const Shop& shop, Files files, Speaker& speaker, Talker& talker, CueSheet& cues, GameBoard& board)
+    : shop_(shop), censor_(shop), files_(std::move(files)), speaker_(speaker), talker_(talker), cues_(cues), board_(board),
       thread_([this](std::stop_token stop) {
         try {
           run(stop);
@@ -139,7 +152,7 @@ Host::~Host() = default;
 
 void Host::hear(Comment comment) {
   const std::scoped_lock lock(mutex_);
-  if (!censor_.may_read(comment.name) || !is_readable(comment.name, shop_.spoken)) comment.name = "ลูกค้า";  // ใครจะตั้งชื่อว่าอะไรก็ได้
+  comment.name = safe_name(comment.name);
   if (comment.kind == Comment::Kind::kChatter && std::uniform_real_distribution<>()(random_) > kChatterAnswered) return;
   comments_.push_back(std::move(comment));
   while (comments_.size() > kMostWaiting) {  // ทิ้งที่สำคัญน้อยสุดและเก่าสุด
@@ -148,25 +161,31 @@ void Host::hear(Comment comment) {
   changed_.notify_all();
 }
 
+// ใครจะตั้งชื่อว่าอะไรก็ได้
+std::string Host::safe_name(const std::string& name) const { return censor_.may_read(name) && is_readable(name, shop_.spoken) ? name : "ลูกค้า"; }
+
+void Host::cheer(int hearts, int next) {
+  const std::scoped_lock lock(mutex_);
+  cheered_ = {hearts, next};
+}
+
 void Host::allow_gpu() {
   const std::scoped_lock lock(mutex_);
   gpu_allowed_ = true;
   changed_.notify_all();
 }
 
+void Host::allow_speech() {
+  const std::scoped_lock lock(mutex_);
+  speech_allowed_ = true;
+  changed_.notify_all();
+}
+
 void Host::rest(bool resting) {
   const std::scoped_lock lock(mutex_);
+  if (resting_ == resting) return;
   resting_ = resting;
-}
-
-void Host::see(const std::string& film) {
-  const std::scoped_lock lock(mutex_);
-  film_ = film;
-}
-
-std::string Host::seen_film() const {
-  const std::scoped_lock lock(mutex_);
-  return film_;
+  changed_.notify_all();
 }
 
 bool Host::ready() const {
@@ -217,17 +236,30 @@ std::optional<Comment> Host::pick(double now) {
   return comment;
 }
 
+void Host::forget_audience() {
+  speaker_.drop_waiting();
+  cues_.clear();
+  board_.close();
+  guessing_ = false;
+  game_at_ = 0;
+  const std::scoped_lock lock(mutex_);
+  comments_.clear();
+  cheered_.reset();
+}
+
 // ไม่มีตัวคิดก็ยังไลฟ์ได้ ด้วยคำตอบที่เตรียมไว้
-void Host::open_brain() {
+std::unique_ptr<Brain> Host::open_brain() {
+  std::unique_ptr<Brain> brain;
   std::string trouble;
   try {
     if (files_.brain.engine.empty() || files_.brain.model.empty()) throw std::runtime_error("ยังไม่ได้ตั้ง QWEN_ENGINE และ QWEN_MODEL ใน .env");
-    brain_ = std::make_unique<Brain>(files_.brain, stop_);
+    brain = std::make_unique<Brain>(files_.brain, stop_);
   } catch (const std::exception& error) {
     trouble = error.what() + std::string(" จึงใช้คำตอบที่เตรียมไว้");
   }
   const std::scoped_lock lock(mutex_);
   trouble_ = std::move(trouble);
+  return brain;
 }
 
 void Host::run(std::stop_token stop) {
@@ -241,14 +273,37 @@ void Host::run(std::stop_token stop) {
   motion_ = std::make_unique<SpeechMotion>(files_.models);
   talker_.set_neutral(motion_->neutral());
   voice_ = voice.get();
-  open_brain();
+  // ท้ายสุดเพราะใช้หน่วยความจำการ์ดจอเท่าที่เหลือ และทักทายไปก่อนได้ระหว่างที่มันโหลด
+  std::future<std::unique_ptr<Brain>> brain = std::async(std::launch::async, [this] { return open_brain(); });
   {
-    const std::scoped_lock lock(mutex_);
+    std::unique_lock lock(mutex_);
     ready_ = true;
+    if (!changed_.wait(lock, stop, [this] { return speech_allowed_; })) return;
   }
-  std::vector<int> pitched(shop_.pitches.size(), 0);
   double quiet_until = 0;  // เวลาที่จะเริ่มคิดรอบขายถัดไป
+  bool greeted = false;
   while (!stop.stop_requested()) {
+    if (resting()) {
+      forget_audience();
+      std::unique_lock lock(mutex_);
+      changed_.wait(lock, stop, [this] { return !resting_; });
+      quiet_until = 0;
+      greeted = false;
+      continue;
+    }
+    if (!greeted && (!typed() || brain.valid())) {  // คนที่เพิ่งเข้ามาควรได้ยินคำทักทายก่อน ไม่ใช่คำตอบของคำถามที่ไม่เห็น
+      greeted = true;
+      insisting_ = true;
+      pitch(shop_.pitches.front());
+      insisting_ = false;
+      quiet_until = 0;
+      if (brain.valid()) brain_ = brain.get();
+      continue;
+    }
+    if (host_event()) {
+      quiet_until = 0;
+      continue;
+    }
     if (const std::optional<Comment> comment = pick(now_seconds())) {
       answer(*comment);
       quiet_until = 0;
@@ -256,21 +311,22 @@ void Host::run(std::stop_token stop) {
     }
     const double now = now_seconds(), left = speaker_.remaining();
     if (quiet_until == 0) quiet_until = now + std::max(left - kGettingReady, 0.0) + std::uniform_real_distribution<>(0.2, 1.0)(random_);
-    if (now >= quiet_until && !resting()) {
-      const std::size_t next = next_pitch(shop_, pitched, seen_film());
-      ++pitched[next];
-      pitch(shop_.pitches[next]);
+    if (now >= quiet_until && guessing_) {
+      if (!teased_) tease();
+    } else if (now >= quiet_until) {
+      pitch(shop_.pitches[pitched_ % shop_.pitches.size()]);
       quiet_until = 0;
       continue;
     }
     std::unique_lock lock(mutex_);
-    changed_.wait_for(lock, stop, std::chrono::milliseconds(50), [this] { return !comments_.empty(); });
+    changed_.wait_for(lock, stop, std::chrono::milliseconds(50), [this] { return resting_ || !comments_.empty(); });
   }
 }
 
 void Host::answer(const Comment& comment) {
   speaker_.drop_waiting();
   talker_.watch_chat(true);
+  cues_.clear();
   Reply reply{comment};
   Line line;
   line.comment = comment.id;
@@ -278,7 +334,7 @@ void Host::answer(const Comment& comment) {
   const bool chatter = comment.kind == Comment::Kind::kChatter;
   const std::string request = wrapped + (chatter ? "เรียกชื่อเขาแล้วตอบรับสั้นๆ ไม่เกิน 2 ประโยค แล้วอ้อนให้ลองดูสินค้า" : "ตอบเลย 1 ถึง 2 ประโยค แล้วปิดด้วยอ้อนสั้นๆ อีก 1 ประโยค");
   const std::string prepared = chatter ? called(comment.name) + "สวัสดีค่ะ ดูของก่อนได้เลยนะคะ" : prepared_answer(shop_, comment.text);
-  reply.answer = talk(request, comment.text, prepared, line, &reply);
+  reply.answer = talk(request, comment.text, prepared, line, move_for(shop_, comment.text), &reply);
   talker_.watch_chat(false);
   const std::scoped_lock lock(mutex_);
   if (!reply.answer.empty()) log_.replies.push_back(std::move(reply));
@@ -289,8 +345,112 @@ void Host::pitch(const Pitch& pitch) {
   Line line;
   line.product = pitch.product;
   const std::string what = pitch.product == 0 ? "ทั้งร้าน" : shop_.products[pitch.product - 1].name;
-  const std::string request = std::format("[ผู้กำกับ] ตอนนี้ไม่มีคนถาม พูดขาย {} เน้นเรื่อง {} ความยาว 4 ถึง 6 ประโยคสั้นๆ ประโยคสุดท้ายอ้อนให้ซื้อ อย่าซ้ำคำพูดเดิม อย่าเพิ่งลา", what, pitch.angle);
-  talk(request, "", prepared_pitch(shop_, pitch.product), line, nullptr);
+  const std::string request = std::format("[ผู้กำกับ] ตอนนี้ไม่มีคนถาม พูดขาย {} เน้นเรื่อง {} ความยาว 3 ถึง 5 ประโยคสั้นๆ {} {} อย่าซ้ำคำพูดเดิม อย่าเพิ่งลา", what, pitch.angle, kHooks[pitched_ % kHooks.size()], kEndings[pitched_ % kEndings.size()]);
+  ++pitched_;
+  talk(request, "", prepared_pitch(shop_, pitch.product), line, move_named(shop_, pitch.move), nullptr);
+}
+
+bool Host::host_event() {
+  if (typed() || resting()) return false;
+  const double now = now_seconds();
+  if (game_at_ == 0) game_at_ = now + kFirstGame;  // นับจากมีคนดู
+  if (!shop_.games.empty() && now >= game_at_) {
+    guessing_ ? reveal_game() : ask_game();
+    return true;
+  }
+  if (guessing_) return false;
+  std::optional<std::pair<int, int>> cheered;
+  {
+    const std::scoped_lock lock(mutex_);
+    std::swap(cheered, cheered_);
+  }
+  if (cheered) thank(cheered->first, cheered->second);
+  return cheered.has_value();
+}
+
+double Host::recite(const std::string& text, std::optional<std::size_t> move) {
+  SentenceSplitter splitter;
+  std::vector<std::string> sentences = splitter.add(text);
+  if (std::string rest = splitter.rest(); !rest.empty()) sentences.push_back(std::move(rest));
+  double began = 0;
+  insisting_ = true;
+  for (const std::string& sentence : sentences) {
+    plan(move, seconds_to_say(sentence));
+    if (!wait_turn(nullptr)) break;
+    Line line;
+    line.caption = sentence;
+    const double start = say(sentence, line, nullptr);
+    if (start == 0) break;
+    plan(move, now_seconds() + speaker_.remaining() - start, start);
+    if (began == 0) began = start;
+  }
+  insisting_ = false;
+  return began;
+}
+
+void Host::react(const std::string& request, std::string_view move) {
+  insisting_ = true;
+  talk("[ผู้กำกับ] " + request, request, "", {}, move_named(shop_, move), nullptr);
+  insisting_ = false;
+}
+
+void Host::ask_game() {
+  const Game& game = shop_.games[games_ % shop_.games.size()];
+  const double start = recite(game.ask, move_named(shop_, "chat"));
+  if (start == 0) return;
+  ++games_;
+  board_.open(game, start, start + kForgotten);
+  guessing_ = true;
+  teased_ = false;
+  game_at_ = now_seconds() + speaker_.remaining() + kGuessing;
+  history_.push_back({"user", "[ผู้กำกับ] เปิดเกม " + game.question});
+  history_.push_back({"assistant", "[0] " + game.ask});
+}
+
+void Host::tease() {
+  teased_ = true;
+  const Game& game = shop_.games[(games_ - 1) % shop_.games.size()];
+  std::string request = std::format("[ผู้กำกับ] กำลังรอคนดูพิมพ์เลขตอบเกม \"{}\" พูดลุ้นกวนๆ 2 ประโยคสั้นๆ ชวนให้พิมพ์เลขข้อ ห้ามบอกว่าคนดูเงียบหรือไม่มีใครตอบ", game.question);
+  request += game.right > 0 ? " ห้ามเฉลย ห้ามใบ้" : " บอกว่าเข้าใจทั้งสองฝั่ง";
+  if (const std::vector<GameBoard::Vote> votes = board_.votes(); !votes.empty()) request += " เรียกชื่อคนที่ตอบแล้ว: " + called(safe_name(votes.back().name));
+  secret_ = game.right > 0 ? game.choices[game.right - 1] : "";
+  talk(request, request, "", {}, move_named(shop_, "chat"), nullptr);
+  secret_.clear();
+}
+
+void Host::reveal_game() {
+  const Game& game = shop_.games[(games_ - 1) % shop_.games.size()];
+  const double start = recite(game.reveal, move_named(shop_, game.right > 0 ? "show" : "chat"));
+  if (start == 0) return;
+  board_.reveal(start, start + kResult);
+  const std::vector<GameBoard::Vote> votes = board_.votes();
+  std::vector<std::size_t> counts(game.choices.size(), 0);
+  std::string names;
+  std::size_t named = 0;
+  for (const GameBoard::Vote& vote : votes) {
+    ++counts[vote.choice - 1];
+    if (vote.choice == game.right && named++ < kNamed) names += " " + called(safe_name(vote.name));
+  }
+  std::string request = std::format("เพิ่งเฉลยเกม \"{}\" ไปแล้ว ไม่ต้องเฉลยซ้ำ ผลคือ", game.question);
+  for (std::size_t i = 0; i < counts.size(); ++i) request += std::format(" {} {} คน", game.choices[i], counts[i]);
+  if (votes.empty()) request += " ไม่มีใครตอบเลย แซวตัวเองขำๆ แล้วเชื่อมเข้าเรื่องแก้ว 2 ประโยค";
+  else if (game.right == 0) request += " แซวฝั่งที่ชนะกับฝั่งที่แพ้ แล้วเชื่อมเข้าเรื่องแก้ว 3 ประโยคสั้นๆ";
+  else if (names.empty()) request += " ไม่มีใครตอบถูก แซวอย่างน่ารักแล้วบอกว่าเกมหน้าแก้มือได้ 2 ประโยค";
+  else request += " คนตอบถูก:" + names + " ชมโดยเรียกชื่อ แซวคนตอบผิดแบบไม่เอ่ยชื่อ แล้วเชื่อมเข้าเรื่องแก้ว 3 ประโยคสั้นๆ";
+  react(request, game.right > 0 ? "thumb" : "show");
+  guessing_ = false;
+  game_at_ = now_seconds() + kBetweenGames;
+  const std::scoped_lock lock(mutex_);
+  ++log_.games;
+}
+
+void Host::thank(int hearts, int next) {
+  react(std::format("คนดูกดหัวใจครบ {} ดวงแล้ว ดีใจแบบออกนอกหน้า ขอบคุณทุกคน แล้วชวนกดต่อให้ถึง {} ดวง 2 ถึง 3 ประโยคสั้นๆ ไม่ต้องขายของ", hearts, next), "thanks");
+}
+
+void Host::plan(std::optional<std::size_t> move, double seconds, double start) {
+  if (start == 0) start = now_seconds() + std::max(speaker_.remaining(), Speaker::kSettled);
+  if (move) cues_.plan({*move, start, start + seconds});
 }
 
 std::vector<Message> Host::conversation(const std::string& request) const {
@@ -300,20 +460,25 @@ std::vector<Message> Host::conversation(const std::string& request) const {
   return messages;
 }
 
-std::string Host::talk(const std::string& request, const std::string& question, const std::string& prepared, Line line, Reply* reply) {
+std::string Host::talk(const std::string& request, const std::string& question, const std::string& prepared, Line line, std::optional<std::size_t> opening, Reply* reply) {
   std::unique_ptr<Thought> thought = brain_ ? std::make_unique<Thought>(*brain_, conversation(request)) : nullptr;
   // อ่านคำถามออกเสียงระหว่างรอคำตอบ
   if (reply != nullptr && reply->comment.kind != Comment::Kind::kChatter) {
     Line reading = line;
     reading.reading = true;
     reading.caption = reading_of(reply->comment, censor_.may_read(question) && is_readable(question, shop_.spoken));
+    const std::optional<std::size_t> read = move_named(shop_, "read");
+    plan(read, seconds_to_say(reading.caption));
     reply->reading = say(reading.caption, reading, reply);
+    if (reply->reading > 0) plan(read, now_seconds() + speaker_.remaining() - reply->reading, reply->reading);
   }
+  plan(opening, kOpening);
   std::string spoken;
+  std::optional<std::size_t> before;
   bool refused = false;
   const auto speak = [&](std::string sentence) {
     if (const std::size_t product = take_product(sentence, shop_.products.size()); product > 0) line.product = product;
-    if (sentence.empty()) return true;
+    if (sentence.empty() || (!secret_.empty() && sentence.find(secret_) != std::string::npos)) return true;
     if (!is_readable(sentence, shop_.spoken)) {  // ข้ามเฉพาะประโยคนี้ ประโยคอื่นยังใช้ได้
       const std::scoped_lock lock(mutex_);
       log_.refused.push_back(sentence);
@@ -326,11 +491,17 @@ std::string Host::talk(const std::string& request, const std::string& question, 
       return false;
     }
     if (overpromises_shipping(shop_, sentence)) sentence = shipping_terms(shop_);
+    // ประโยคเปิดของเรื่องที่มีท่ารออยู่ใช้ท่านั้น เว้นแต่พูดถึงอย่างอื่น
+    const bool opens = spoken.empty() && opening && !move_for(shop_, sentence);
+    const std::optional<std::size_t> move = opens ? opening : move_after(shop_, sentence, is_coaxing(sentence), line.product > 0, before);
+    before = move;
+    plan(move, seconds_to_say(sentence));  // กะไว้ก่อน ระหว่างรอคิวและสร้างเสียงจะได้เริ่มเดินไปหาท่า
     if (!wait_turn(reply)) return false;
     line.caption = sentence;
     line.coaxing = is_coaxing(sentence);
     const double start = say(sentence, line, reply);
     if (start == 0 && unwanted(reply)) return false;
+    if (start > 0) plan(move, now_seconds() + speaker_.remaining() - start, start);
     if (reply != nullptr && reply->answering == 0) reply->answering = start;
     talker_.watch_chat(false);
     spoken += (spoken.empty() ? "" : " ") + sentence;
@@ -375,8 +546,8 @@ bool Host::wait_turn(const Reply* reply) {
 }
 
 bool Host::unwanted(const Reply* reply) const {
-  if (stop_.stop_requested()) return true;
-  if (reply == nullptr) return asked() || resting();
+  if (stop_.stop_requested() || resting()) return true;
+  if (reply == nullptr) return insisting_ ? typed() : asked();
   return reply->comment.kind != Comment::Kind::kTyped && typed();
 }
 
